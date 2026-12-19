@@ -188,6 +188,19 @@ window.scrollTo(0,0);
       return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
     });
   }
+  // 数据库 receipts.issued_at 由 SQLite CURRENT_TIMESTAMP 生成，是 UTC 时间；
+  // 显示（收据列表、A4、58mm 小票、编辑页）统一按马来西亚时间 UTC+8 输出，避免时分慢 8 小时。
+  function fmtMYT(utcStr, len){
+    if(!utcStr) return '';
+    var s = String(utcStr).trim();
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+    if(!m) return s.slice(0, len || 16);
+    var ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) + 8 * 3600 * 1000;
+    var d = new Date(ms);
+    var out = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0')
+      + ' ' + String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+    return len ? out.slice(0, len) : out;
+  }
   var API_BASE = window.VINATH_API_BASE || 'https://api.vinathtcm.com/api';
   // === 退出登录：点击导航栏"退出登录"清除登录态并回到登录页 ===
   document.addEventListener('click', function(ev){
@@ -279,7 +292,7 @@ window.scrollTo(0,0);
       + '<button class="btn-primary" id="newReceiptBtn">+ 开具新收据</button></div>'
       + '<div class="card">'
       + (receipts.length ? receipts.map(function(rc){
-          return '<div class="receipt-row" data-id="'+rc.id+'"><div><div class="rno">'+rc.receiptNo+' · '+escapeHtml(rc.patientName)+'</div><div class="rmeta">'+rc.issuedAt.slice(0,10)+' · '+escapeHtml(rc.practitionerNameSnapshot)+'</div></div><span class="ramt">RM '+rc.totalAmount.toFixed(2)+'</span></div>';
+          return '<div class="receipt-row" data-id="'+rc.id+'"><div><div class="rno">'+rc.receiptNo+' · '+escapeHtml(rc.patientName)+'</div><div class="rmeta">'+fmtMYT(rc.issuedAt,10)+' · '+escapeHtml(rc.practitionerNameSnapshot)+'</div></div><span class="ramt">RM '+rc.totalAmount.toFixed(2)+'</span></div>';
         }).join('') : '<div class="empty-state">还没有开过收据，点右上角"开具新收据"开始</div>')
       + '</div></div>';
     document.getElementById('app').innerHTML = html;
@@ -805,12 +818,12 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
         + '<div class="receipt-brand-sub">WhatsApp +601145799499 &nbsp;·&nbsp; Johor, Malaysia</div></div>'
         + '<div><div class="receipt-doctype">Invoice</div>'
         + '<div class="receipt-no">No. '+escapeHtml(rc.receiptNo)+'</div>'
-        + '<div class="receipt-no">Date '+((rc.items && rc.items.orderDate) || rc.issuedAt.slice(0,10))+'</div></div></div>'
+        + '<div class="receipt-no">Date '+((rc.items && rc.items.orderDate) || fmtMYT(rc.issuedAt,10))+'</div></div></div>'
         + '<div class="receipt-meta-grid receipt-meta-grid-6">'
         + '<div><div class="receipt-meta-lbl">Bill To</div><div class="receipt-meta-val">'+escapeHtml(rc.patientName)+'</div></div>'
         + '<div><div class="receipt-meta-lbl">Contact</div><div class="receipt-meta-val">'+escapeHtml(rc.patientPhone)+'</div></div>'
         + '<div><div class="receipt-meta-lbl">Delivery Address</div><div class="receipt-meta-val">'+escapeHtml(rc.address || '—')+'</div></div>'
-        + '<div><div class="receipt-meta-lbl">Invoice Date</div><div class="receipt-meta-val">'+((rc.items && rc.items.orderDate) || rc.issuedAt.slice(0,10))+'</div></div>'
+        + '<div><div class="receipt-meta-lbl">Invoice Date</div><div class="receipt-meta-val">'+((rc.items && rc.items.orderDate) || fmtMYT(rc.issuedAt,10))+'</div></div>'
         + '<div><div class="receipt-meta-lbl">Payment Status</div><div class="receipt-meta-val">'+(rc.paymentStatus==='paid'?'Paid':'Pending')+'</div></div>'
         + '<div><div class="receipt-meta-lbl">Payment Method</div><div class="receipt-meta-val">'+escapeHtml(PAYMENT_METHOD_LABELS[rc.paymentMethod] || rc.paymentMethod || 'Cash')+'</div></div>'
         + '</div>'
@@ -842,7 +855,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       + '<div class="doctype"><div class="big">INVOICE</div><div class="small">Invoice No.: '+rc.receiptNo+'</div></div></div>'
 
       + '<div class="receipt-meta-grid">'
-      + '<div><span class="rlabel">Date: </span>'+rc.issuedAt.slice(0,10)+'</div>'
+      + '<div><span class="rlabel">Date: </span>'+fmtMYT(rc.issuedAt,10)+'</div>'
       + '<div><span class="rlabel">Payment Status: </span>'+(rc.paymentStatus==='paid'?'Paid':'Pending')+'</div>'
       + '<div><span class="rlabel">Payment Method: </span>'+escapeHtml(PAYMENT_METHOD_LABELS[rc.paymentMethod] || rc.paymentMethod || 'Cash')+'</div>'
       + '<div><span class="rlabel">Practitioner: </span>'+escapeHtml(docDisplay(rc.practitionerNameSnapshot))+'</div>'
@@ -873,7 +886,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       + '<div style="border-top:1px dashed #000;margin:0.8mm 0;"></div>'
       + '<div style="text-align:center;font-weight:700;">RECEIPT</div>'
       + '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;"><span>No.</span><span style="margin-left:auto;text-align:right;">'+escapeHtml(rc.receiptNo)+'</span></div>'
-      + '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;"><span>Date</span><span style="margin-left:auto;text-align:right;">'+rc.issuedAt.slice(0,16)+'</span></div>'
+      + '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;"><span>Date</span><span style="margin-left:auto;text-align:right;">'+fmtMYT(rc.issuedAt,16)+'</span></div>'
       + '<div style="border-top:1px dashed #000;margin:0.8mm 0;"></div>'
       + (rc.practitionerNameSnapshot ? '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;"><span>Practitioner</span><span style="margin-left:auto;text-align:right;">'+escapeHtml(docDisplay(rc.practitionerNameSnapshot))+'</span></div>' : '')
       + '<div style="border-top:1px dashed #000;margin:0.8mm 0;"></div>'
@@ -934,7 +947,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
     }) : [];
     var html = '<div class="wrap">'
       + '<div class="top-actions"><div><h1>修改收据明细</h1>'
-      + '<div class="sub">'+escapeHtml(rc.receiptNo)+' · 原开单时间 '+rc.issuedAt.slice(0,16)+' 保留不变 · 修改后重算合计并重新导出</div></div>'
+      + '<div class="sub">'+escapeHtml(rc.receiptNo)+' · 原开单时间 '+fmtMYT(rc.issuedAt,16)+' 保留不变 · 修改后重算合计并重新导出</div></div>'
       + '<button class="btn-secondary" id="cancelEditBtn">← 返回收据</button></div>'
 
       + '<div class="card"><div class="section-title">费用明细（马币 RM）</div>'
