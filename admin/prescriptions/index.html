@@ -442,26 +442,42 @@ window.scrollTo(0,0);
       + (rx.usageInstructions ? '<div style="word-break:break-all;">服法：'+escapeHtml(rx.usageInstructions)+'</div>' : '')
       + '<div style="text-align:center;font-size:10.5px;margin-top:1.5mm;">打印时间：'+escapeHtml(fmtMYT58(new Date().toISOString()))+'</div>'
       + '</div>';
-    var pa = document.getElementById('printArea');
-    if(!pa){ pa = document.createElement('div'); pa.id = 'printArea'; pa.style.display = 'none'; document.body.appendChild(pa); }
-    pa.innerHTML = inner;
-    var st = document.getElementById('printAreaCss');
-    if(!st){
-      st = document.createElement('style'); st.id = 'printAreaCss';
-      st.textContent = '@media print{ body > :not(#printArea){ display:none !important; } #printArea{ display:block !important; } }';
-      document.head.appendChild(st);
-    }
-    var sheet = pa.querySelector('.sheet-58');
-    var hMm = 120;
-    if(sheet){
-      sheet.style.display = 'block'; sheet.style.position = 'absolute'; sheet.style.left = '-9999px'; sheet.style.top = '0';
-      if(sheet.scrollHeight){ hMm = Math.round(sheet.scrollHeight / 96 * 25.4) + 8; }
-      sheet.style.display = ''; sheet.style.position = ''; sheet.style.left = ''; sheet.style.top = '';
-    }
-    var pg = document.getElementById('printPageCss');
-    if(!pg){ pg = document.createElement('style'); pg.id = 'printPageCss'; document.head.appendChild(pg); }
-    pg.textContent = '@page{size:48mm ' + hMm + 'mm;margin:0;}';
-    window.print();
+    // 用独立隐藏 iframe 承载一张全新的打印文档：@page 从文档加载起就生效，
+    // 这样保存 PDF / 打印时「纸张大小」才是 48mm × 实际内容高度（真正的 58mm 小票），
+    // 不会受主页面样式影响而变成 A4 上的一小条。
+    var meas = document.createElement('div');
+    meas.style.cssText = 'position:absolute;left:-9999px;top:0;width:48mm;';
+    meas.innerHTML = inner;
+    document.body.appendChild(meas);
+    var pxH = meas.scrollHeight || meas.offsetHeight || 360;
+    document.body.removeChild(meas);
+    var hMm = Math.max(40, Math.ceil(pxH / 96 * 25.4) + 6);
+    var docHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>中药抓药单</title><style>'
+      + '@page{size:48mm ' + hMm + 'mm;margin:0;}'
+      + 'html,body{margin:0;padding:0;background:#fff;width:48mm;}'
+      + 'body{overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
+      + '*{box-sizing:border-box;}'
+      + '</style></head><body>' + inner + '</body></html>';
+    var oldF = document.getElementById('rxSlipPrintFrame'); if(oldF) oldF.remove();
+    var fr = document.createElement('iframe');
+    fr.id = 'rxSlipPrintFrame';
+    fr.setAttribute('aria-hidden','true');
+    fr.style.cssText = 'position:fixed;left:-9999px;top:0;width:48mm;height:' + hMm + 'mm;border:0;';
+    document.body.appendChild(fr);
+    var printed = false;
+    fr.onload = function(){
+      if(printed) return; printed = true;
+      setTimeout(function(){
+        try {
+          fr.contentWindow.focus();
+          fr.contentWindow.print();
+        } catch(e){
+          try { window.print(); } catch(e2){}
+        }
+        setTimeout(function(){ if(fr.parentNode) fr.parentNode.removeChild(fr); }, 60000);
+      }, 150);
+    };
+    fr.srcdoc = docHtml;
   }
 
   function wireRxRowEvents(){
