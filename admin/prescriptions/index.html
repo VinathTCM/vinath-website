@@ -442,9 +442,8 @@ window.scrollTo(0,0);
       + (rx.usageInstructions ? '<div style="word-break:break-all;">服法：'+escapeHtml(rx.usageInstructions)+'</div>' : '')
       + '<div style="text-align:center;font-size:10.5px;margin-top:1.5mm;">打印时间：'+escapeHtml(fmtMYT58(new Date().toISOString()))+'</div>'
       + '</div>';
-    // 用独立隐藏 iframe 承载一张全新的打印文档：@page 从文档加载起就生效，
-    // 这样保存 PDF / 打印时「纸张大小」才是 48mm × 实际内容高度（真正的 58mm 小票），
-    // 不会受主页面样式影响而变成 A4 上的一小条。
+    // Chrome 在 iframe 里打印会沿用主页面的纸张（A4），只有独立的顶层打印窗口
+    // 才会按 @page 的尺寸出纸。所以这里另开一个只装抓药单的小窗口来打印/存 PDF。
     var meas = document.createElement('div');
     meas.style.cssText = 'position:absolute;left:-9999px;top:0;width:48mm;';
     meas.innerHTML = inner;
@@ -458,26 +457,20 @@ window.scrollTo(0,0);
       + 'body{overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
       + '*{box-sizing:border-box;}'
       + '</style></head><body>' + inner + '</body></html>';
-    var oldF = document.getElementById('rxSlipPrintFrame'); if(oldF) oldF.remove();
-    var fr = document.createElement('iframe');
-    fr.id = 'rxSlipPrintFrame';
-    fr.setAttribute('aria-hidden','true');
-    fr.style.cssText = 'position:fixed;left:-9999px;top:0;width:48mm;height:' + hMm + 'mm;border:0;';
-    document.body.appendChild(fr);
-    var printed = false;
-    fr.onload = function(){
-      if(printed) return; printed = true;
-      setTimeout(function(){
-        try {
-          fr.contentWindow.focus();
-          fr.contentWindow.print();
-        } catch(e){
-          try { window.print(); } catch(e2){}
-        }
-        setTimeout(function(){ if(fr.parentNode) fr.parentNode.removeChild(fr); }, 60000);
-      }, 150);
-    };
-    fr.srcdoc = docHtml;
+    var w = window.open('', '_blank');
+    if(!w){ showToast('打印窗口被浏览器拦截，请允许本网站弹窗后再点一次'); return; }
+    try {
+      w.document.open();
+      w.document.write(docHtml);
+      w.document.close();
+      w.document.title = '中药抓药单';
+    } catch(e){ showToast('无法打开打印窗口，请重试'); return; }
+    showToast('纸张应为 48mm × ' + hMm + 'mm；打印设置里请取消勾选「页眉和页脚」');
+    setTimeout(function(){
+      try { w.onafterprint = function(){ try { w.close(); } catch(e){} }; } catch(e){}
+      try { w.focus(); w.print(); } catch(e){}
+      setTimeout(function(){ try { if(!w.closed) w.close(); } catch(e){} }, 90000);
+    }, 350);
   }
 
   function wireRxRowEvents(){
