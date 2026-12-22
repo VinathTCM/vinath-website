@@ -179,6 +179,8 @@ window.scrollTo(0,0);
   var isSenior = cur && cur.type==='senior';
   var rxFilter = { status: '', sort: 'date_desc' };
   var LOGISTICS_LABELS = {grab_express:'GrabExpress', lalamove:'Lalamove', post:'邮寄（Pos Laju等）', self:'医师本人配送'};
+  var DISPENSE_LABELS = { decoct_pickup:'代煎自取', decoct_delivery:'代煎代送', herb_delivery:'中药配送', herb_pickup:'中药自取' };
+  var lastRxList = [];
 
   async function fetchMedicalRecordsForPatient(phone){
     if(!authToken) return [];
@@ -237,6 +239,7 @@ window.scrollTo(0,0);
     if(rxFilter.sort === 'date_asc') list.sort(function(a,b){ return a.createdAt.localeCompare(b.createdAt); });
     else if(rxFilter.sort === 'status') list.sort(function(a,b){ return STATUS_ORDER.indexOf(a.status)-STATUS_ORDER.indexOf(b.status) || b.createdAt.localeCompare(a.createdAt); });
     else list.sort(function(a,b){ return b.createdAt.localeCompare(a.createdAt); });
+    lastRxList = list;
     var html = '<div class="wrap">'
       + '<div class="top-actions"><div><h1>电子处方</h1><div class="sub">开具处方、跟踪药房制备与配送状态。</div></div>'
       + (isPractitioner ? '<button class="btn-primary" id="newRxBtn">+ 开具新处方</button>' : '')
@@ -369,12 +372,11 @@ window.scrollTo(0,0);
         + (i<STATUS_ORDER.length-1 ? '<span class="sf-arrow">→</span>' : '');
     }).join('');
     var herbsText = rx.items.map(function(it){ return escapeHtml(it.herbName)+' '+it.dosageGrams+'g'; }).join('、');
-    var DISPENSE_LABELS = { decoct_pickup:'代煎自取', decoct_delivery:'代煎代送', herb_delivery:'中药配送', herb_pickup:'中药自取' };
     var feeLine = (Number(rx.herbTotal) || 0) ? '中药费 RM'+(Number(rx.herbTotal)+Number(rx.decoctFee||0)).toFixed(2)+(rx.decoctFee?'（含代煎费 RM'+Number(rx.decoctFee).toFixed(2)+'）':'')+' · '+(rx.doses||1)+' 剂 · '+(DISPENSE_LABELS[rx.dispenseMode]||rx.dispenseMode||'') : '';
 
     return '<div class="rx-row" data-id="'+rx.id+'">'
       + '<div class="rx-row-hd"><div><span class="rxname">'+escapeHtml(rx.patientName)+'</span> <span class="status-badge status-'+rx.status+'">'+STATUS_LABELS[rx.status]+'</span></div>'
-      + '<div class="rxmeta">'+rx.createdAt.slice(0,10)+'</div></div>'
+      + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><button type="button" class="btn-small rx-print-btn" data-id="'+rx.id+'">打印抓药单</button><span class="rxmeta" style="margin:0;">'+rx.createdAt.slice(0,10)+'</span></div></div>'
       + '<div class="rxmeta">'+FORMULA_TYPE_LABELS[rx.formulaType]+' · '+herbsText+'</div>'
       + '<div class="rxmeta">开方医师：'+escapeHtml(rx.practitionerName)+' · 服法：'+escapeHtml(rx.usageInstructions)+'</div>'
       + (feeLine ? '<div class="rxmeta" style="font-weight:600;color:var(--sage);">'+feeLine+'</div>' : '')
@@ -392,6 +394,74 @@ window.scrollTo(0,0);
         + '<button class="btn-small rx-status-save" data-id="'+rx.id+'">保存进度</button>'
       + '</div>'
       + '</div>';
+  }
+
+  // ---- 58mm 抓药单（中药 + 每剂剂量，全中文） ----
+  function fmtMYT58(utcStr){
+    if(!utcStr) return '';
+    var m = String(utcStr).match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+    if(!m) return String(utcStr).slice(0,16);
+    var d = new Date(Date.UTC(Number(m[1]), Number(m[2])-1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]||0)) + 8*3600*1000);
+    function p(n){ return (n<10?'0':'')+n; }
+    return d.getUTCFullYear()+'-'+p(d.getUTCMonth()+1)+'-'+p(d.getUTCDate())+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes());
+  }
+  function printDispenseSlip(rx){
+    if(!rx) return;
+    var items = (rx.items||[]).filter(function(it){ return it && it.herbName && String(it.herbName).trim(); });
+    if(!items.length){ showToast('这张处方没有药材，无法打印抓药单'); return; }
+    var dash = '<div style="border-top:1px dashed #000;margin:1mm 0;"></div>';
+    function row(l, r){
+      return '<div style="display:flex;justify-content:space-between;gap:4px;"><span style="white-space:nowrap;">'+escapeHtml(l)+'</span><span style="text-align:right;word-break:break-all;">'+escapeHtml(r)+'</span></div>';
+    }
+    var herbsHtml = items.map(function(it, i){
+      var nm = String(it.herbName).trim();
+      var dose = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
+      var note = it.notes ? '<div style="font-size:11px;padding-left:4mm;line-height:1.25;">（'+escapeHtml(String(it.notes).trim())+'）</div>' : '';
+      return '<div style="display:flex;justify-content:space-between;gap:4px;align-items:flex-start;">'
+        + '<span style="word-break:break-all;">'+(i+1)+'. '+escapeHtml(nm)+'</span>'
+        + '<span style="white-space:nowrap;font-weight:700;">'+escapeHtml(String(dose))+'</span></div>' + note;
+    }).join('');
+    var doses = Number(rx.doses) || 1;
+    var typeLabel = FORMULA_TYPE_LABELS[rx.formulaType] || rx.formulaType || '';
+    var dispLabel = DISPENSE_LABELS[rx.dispenseMode] || rx.dispenseMode || '';
+    var decoctLine = (rx.decoctDoses && Number(rx.decoctDoses) > 0) ? row('代煎剂数：', Number(rx.decoctDoses) + ' 剂') : '';
+    var inner = '<div class="sheet-58" style="width:48mm;box-sizing:border-box;padding:0.5mm 1mm;font-family:\'Arial Narrow\',\'Helvetica Neue\',Arial,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;font-size:12px;line-height:1.4;color:#000;">'
+      + '<div style="text-align:center;font-weight:700;font-size:14px;letter-spacing:.2px;">VINATH TCM HEALTH CARE</div>'
+      + '<div style="text-align:center;font-weight:700;font-size:13px;margin-top:2px;">中药抓药单</div>'
+      + dash
+      + row('患者：', rx.patientName || '—')
+      + row('日期：', fmtMYT58(rx.createdAt))
+      + row('剂型：', typeLabel + ' · ' + doses + ' 剂')
+      + (dispLabel ? row('取药方式：', dispLabel) : '')
+      + decoctLine
+      + (rx.practitionerName ? row('开方医师：', rx.practitionerName) : '')
+      + dash
+      + '<div style="font-weight:700;margin-bottom:1mm;">药材明细（共 ' + items.length + ' 味，以下为每剂剂量）</div>'
+      + herbsHtml
+      + dash
+      + (rx.usageInstructions ? '<div style="word-break:break-all;">服法：'+escapeHtml(rx.usageInstructions)+'</div>' : '')
+      + '<div style="text-align:center;font-size:10.5px;margin-top:1.5mm;">打印时间：'+escapeHtml(fmtMYT58(new Date().toISOString()))+'</div>'
+      + '</div>';
+    var pa = document.getElementById('printArea');
+    if(!pa){ pa = document.createElement('div'); pa.id = 'printArea'; pa.style.display = 'none'; document.body.appendChild(pa); }
+    pa.innerHTML = inner;
+    var st = document.getElementById('printAreaCss');
+    if(!st){
+      st = document.createElement('style'); st.id = 'printAreaCss';
+      st.textContent = '@media print{ body > :not(#printArea){ display:none !important; } #printArea{ display:block !important; } }';
+      document.head.appendChild(st);
+    }
+    var sheet = pa.querySelector('.sheet-58');
+    var hMm = 120;
+    if(sheet){
+      sheet.style.display = 'block'; sheet.style.position = 'absolute'; sheet.style.left = '-9999px'; sheet.style.top = '0';
+      if(sheet.scrollHeight){ hMm = Math.round(sheet.scrollHeight / 96 * 25.4) + 8; }
+      sheet.style.display = ''; sheet.style.position = ''; sheet.style.left = ''; sheet.style.top = '';
+    }
+    var pg = document.getElementById('printPageCss');
+    if(!pg){ pg = document.createElement('style'); pg.id = 'printPageCss'; document.head.appendChild(pg); }
+    pg.textContent = '@page{size:48mm ' + hMm + 'mm;margin:0;}';
+    window.print();
   }
 
   function wireRxRowEvents(){
@@ -437,6 +507,15 @@ window.scrollTo(0,0);
           showToast('进度已更新为「'+STATUS_LABELS[next]+'」（可随时回退修改）');
           render();
         } catch(e){ showToast('更新失败，请检查网络后重试'); btn.disabled = false; }
+      });
+    });
+  document.querySelectorAll('.rx-print-btn').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var id = this.getAttribute('data-id');
+        var rx = null;
+        for(var i=0;i<lastRxList.length;i++){ if(String(lastRxList[i].id) === String(id)){ rx = lastRxList[i]; break; } }
+        if(!rx){ showToast('找不到这张处方，请刷新页面后重试'); return; }
+        printDispenseSlip(rx);
       });
     });
   }
