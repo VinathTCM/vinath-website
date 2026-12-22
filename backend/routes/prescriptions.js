@@ -35,9 +35,10 @@ router.get('/admin/prescriptions', authMiddleware, requireModuleAccess('prescrip
 });
 
 router.post('/admin/prescriptions', authMiddleware, requireModuleAccess('prescriptions'), (req, res) => {
-  const { patientName, patientPhone, medicalRecordId, bookingId, formulaType, items, usageInstructions, treatments, doses, dispenseMode } = req.body;
+  const { patientName, patientPhone, medicalRecordId, bookingId, formulaType, items, usageInstructions, treatments, doses, dispenseMode, decoctDoses } = req.body;
   const validItems = (items||[]).filter(it => it.herbName && it.herbName.trim() && it.dosageGrams);
   const rxDoses = Math.max(1, Number(doses) || 1);
+  const rxDecoctDoses = decoctDoses != null ? Math.max(0, Number(decoctDoses) || 0) : 0;
   const rxDispense = dispenseMode || 'herb_pickup';
   // 中药计价：单味药按价格库（RM/克 × 克数），每剂药材费 × 剂数 = 应收药材费；未定价的药材不计算并提示
   const herbTotalPerDose = validItems.reduce(function(sum, it){
@@ -60,11 +61,11 @@ router.post('/admin/prescriptions', authMiddleware, requireModuleAccess('prescri
     db.prepare(`
       INSERT INTO prescriptions (id, patient_name, patient_phone, medical_record_id, booking_id,
         practitioner_id, practitioner_name, formula_type, items, usage_instructions,
-        doses, dispense_mode, herb_total, decoct_fee)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        doses, dispense_mode, herb_total, decoct_fee, decoct_doses)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(id, patientName, patientPhone, medicalRecordId||null, bookingId||null,
       req.admin.sub, req.admin.name, formulaType, JSON.stringify(validItems), usageInstructions,
-      rxDoses, rxDispense, Number(herbTotal.toFixed(2)), Number(decoctFee.toFixed(2)));
+      rxDoses, rxDispense, Number(herbTotal.toFixed(2)), Number(decoctFee.toFixed(2)), rxDecoctDoses);
 
     // [stated] 关联了预约的话，把这份处方自动加进那条预约的"治疗/商品"明细——这样订单预约管理
     // 那边现有的收据打印、当日交易统计才能看到这笔。金额留0，因为具体怎么收费是医师/管理员的
@@ -104,9 +105,10 @@ router.post('/admin/prescriptions', authMiddleware, requireModuleAccess('prescri
 router.put('/admin/prescriptions/:id', authMiddleware, requireModuleAccess('prescriptions'), (req, res) => {
   const existing = db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(req.params.id);
   if(!existing) return res.status(404).json({ error: '处方不存在' });
-  const { formulaType, items, usageInstructions, treatments, doses, dispenseMode, medicalRecordId, bookingId } = req.body;
+  const { formulaType, items, usageInstructions, treatments, doses, dispenseMode, medicalRecordId, bookingId, decoctDoses } = req.body;
   const validItems = (items||[]).filter(it => it.herbName && it.herbName.trim() && it.dosageGrams);
   const rxDoses = Math.max(1, Number(doses) || 1);
+  const rxDecoctDoses = decoctDoses != null ? Math.max(0, Number(decoctDoses) || 0) : Math.max(0, Number(existing.decoct_doses) || 0);
   const rxDispense = dispenseMode || existing.dispense_mode || 'herb_pickup';
   // 中药计价：单味药按价格库（RM/克 × 克数），每剂药材费 × 剂数 = 应收药材费；未定价的药材不计算并提示
   const herbTotalPerDose = validItems.reduce(function(sum, it){
@@ -119,9 +121,9 @@ router.put('/admin/prescriptions/:id', authMiddleware, requireModuleAccess('pres
   const needsDecoct = formulaType === 'decoction' && (rxDispense === 'decoct_pickup' || rxDispense === 'decoct_delivery');
   const decoctFee = needsDecoct ? 8 * rxDoses : 0;
   const validTreatments = (treatments||[]).filter(t => t && t.name && String(t.name).trim()).map(t => ({ name: String(t.name).trim(), nameEn: t.nameEn ? String(t.nameEn).trim() : '', qty: Number(t.qty) || 1, price: Number(t.price) || 0 }));
-  db.prepare('UPDATE prescriptions SET formula_type = ?, items = ?, usage_instructions = ?, doses = ?, dispense_mode = ?, herb_total = ?, decoct_fee = ?, medical_record_id = ?, booking_id = ? WHERE id = ?')
+  db.prepare('UPDATE prescriptions SET formula_type = ?, items = ?, usage_instructions = ?, doses = ?, dispense_mode = ?, herb_total = ?, decoct_fee = ?, decoct_doses = ?, medical_record_id = ?, booking_id = ? WHERE id = ?')
     .run(formulaType || existing.formula_type, JSON.stringify(validItems), usageInstructions ?? existing.usage_instructions,
-      rxDoses, rxDispense, Number(herbTotal.toFixed(2)), Number(decoctFee.toFixed(2)), medicalRecordId || null, bookingId || null, req.params.id);
+      rxDoses, rxDispense, Number(herbTotal.toFixed(2)), Number(decoctFee.toFixed(2)), rxDecoctDoses, medicalRecordId || null, bookingId || null, req.params.id);
   const rx = db.prepare('SELECT * FROM prescriptions WHERE id = ?').get(req.params.id);
   const result = serializePrescription(rx);
   result.herbTotal = Number(herbTotal.toFixed(2));

@@ -705,6 +705,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
           practitionerId:r.practitioner_id, practitionerName:r.practitioner_name, visitDate:r.visit_date, createdAt:r.created_at }, r.data);
         // 保留后端附加的处方回填信息（编辑病历/再次开方/报表统计用）
         if(r.lastRx) merged.lastRx = r.lastRx;
+        if(r.rxList) merged.rxList = r.rxList;
         if(r.linkedBookingId) merged.linkedBookingId = r.linkedBookingId;
         merged.treatmentPoints = normArrField(merged.treatmentPoints);
         merged.treatments = normArrField(merged.treatments);
@@ -1189,10 +1190,16 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       var d = rec.data || rec; // merged后treatments等字段在病历对象顶层
       var treatments = (Array.isArray(d.treatments) ? d.treatments : []).map(function(t){ return { name: t.name, nameEn: t.nameEn||'', qty: Number(t.qty)||1, price: Number(t.price)||0 }; });
       var products = (Array.isArray(d.products) ? d.products : []).map(function(p){ return { productId: p.productId, name: p.name, nameEn: p.nameEn||'', form: p.form||'full', qty: Number(p.qty)||1, unitPrice: Number(p.unitPrice)||0 }; });
-      var rxItems = [];
-      if(rec.lastRx && rec.lastRx.items && rec.lastRx.items.length) rxItems = rec.lastRx.items;
+      var rxList = [];
+      if(rec.rxList && rec.rxList.length){
+        rxList = rec.rxList.map(function(x){ return { items: x.items||[], doses: x.doses, decoctDoses: x.decoctDoses, dispenseMode: x.dispenseMode, formulaType: x.formulaType }; }).filter(function(x){ return x.items.length; });
+      }
+      if(!rxList.length && rec.lastRx && rec.lastRx.items && rec.lastRx.items.length){
+        rxList = [{ items: rec.lastRx.items, doses: rec.lastRx.doses, decoctDoses: rec.lastRx.decoctDoses, dispenseMode: rec.lastRx.dispenseMode, formulaType: rec.lastRx.formulaType }];
+      }
+      var rxItems = rxList.reduce(function(acc, x){ return acc.concat(x.items); }, []);
       if(!treatments.length && !rxItems.length && !products.length){ showToast('这份病历没有治疗、商品或处方药材，无需打印'); return; }
-      await openInvoicePrint({ sourceId: rec.id, treatments: treatments, rxItems: rxItems, products: products, couponCode: d.couponCode||'', manualDiscount: Number(d.manualDiscount)||0, deliveryFee: Number(d.deliveryFee)||0, paymentMethod: d.paymentMethod || 'cash', doses: (rec.lastRx && rec.lastRx.doses) || 1, decoctDoses: (rec.lastRx && rec.lastRx.decoctDoses) || (rec.lastRx && rec.lastRx.doses) || 1, dispenseMode: (rec.lastRx && rec.lastRx.dispenseMode) || 'herb_pickup' }, patientName || (rec.patientName||''), activePatientPhone, size);
+      await openInvoicePrint({ sourceId: rec.id, treatments: treatments, rxItems: rxItems, rxList: rxList, products: products, couponCode: d.couponCode||'', manualDiscount: Number(d.manualDiscount)||0, deliveryFee: Number(d.deliveryFee)||0, paymentMethod: d.paymentMethod || 'cash', doses: (rec.lastRx && rec.lastRx.doses) || 1, decoctDoses: (rec.lastRx && rec.lastRx.decoctDoses) || (rec.lastRx && rec.lastRx.doses) || 1, dispenseMode: (rec.lastRx && rec.lastRx.dispenseMode) || 'herb_pickup' }, patientName || (rec.patientName||''), activePatientPhone, size);
     }
 
     // 该患者的操作日志（仅大管理员）
@@ -1261,7 +1268,9 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
   function renderForm(){
     var r = editingRecord;
     var rxDraft = rxDraft || {}; // 本次编辑/新建的处方草稿（在下方按病历回填或重置）
-    // 编辑已有病历：回填处方状态（治疗项目+药材+服法+关联预约）；新建：重置
+    function newRxDraftItem(){ return { herbName:'', dosageGrams:'', notes:'' }; }
+    function newRxDraftRx(){ return { id:null, formulaType:'granule', items:[newRxDraftItem()], usageInstructions:'', doses:1, dispenseMode:'herb_pickup', decoctDoses:1, _decoctFollow:true }; }
+    // 编辑已有病历：回填处方状态（治疗项目+商品+多张处方）；新建：重置
     if(r.id){
       var _d0 = r.data || r; // merged后treatments等字段在病历对象顶层
       rxDraft.treatments = (Array.isArray(_d0.treatments) ? _d0.treatments : []).map(function(t){ return { name: t.name, nameEn: t.nameEn||'', qty: Number(t.qty)||1, price: Number(t.price)||0 }; });
@@ -1271,29 +1280,22 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       rxDraft.manualDiscount = Number(_d0.manualDiscount)||0;
       rxDraft.deliveryFee = Number(_d0.deliveryFee)||0;
       rxDraft.paymentMethod = _d0.paymentMethod || 'cash';
-      if(r.lastRx){
-        rxDraft.formulaType = r.lastRx.formulaType || 'granule';
-        rxDraft.items = (r.lastRx.items && r.lastRx.items.length) ? r.lastRx.items.map(function(it){ return { herbName: it.herbName, dosageGrams: it.dosageGrams, notes: it.notes||'' }; }) : [{herbName:'',dosageGrams:'',notes:''}];
-        rxDraft.usageInstructions = r.lastRx.usageInstructions || '';
-        rxDraft.bookingId = r.lastRx.bookingId || null;
-        rxDraft.doses = r.lastRx.doses || 1;
-        rxDraft.dispenseMode = r.lastRx.dispenseMode || 'herb_pickup';
-        rxDraft.decoctDoses = r.lastRx.decoctDoses || r.lastRx.doses || 1;
-        rxDraft._decoctFollow = !(r.lastRx.decoctDoses > 0);
-      } else {
-        rxDraft.items = [{herbName:'',dosageGrams:'',notes:''}];
-        rxDraft.usageInstructions = '';
-        rxDraft.bookingId = null;
-        rxDraft.doses = 1;
-        rxDraft.dispenseMode = 'herb_pickup';
-        rxDraft.decoctDoses = 1;
-        rxDraft._decoctFollow = true;
-      }
-      var _hasHerb = rxDraft.items.some(function(it){ return it.herbName && String(it.herbName).trim() && it.dosageGrams; });
+      // 该病历关联的全部处方：优先 rxList（同次就诊多张处方），旧数据回退 lastRx
+      var _srcRx = (r.rxList && r.rxList.length) ? r.rxList : (r.lastRx ? [r.lastRx] : []);
+      rxDraft.rxList = _srcRx.map(function(x){
+        var _items = (x.items && x.items.length) ? x.items.map(function(it){ return { herbName: it.herbName, dosageGrams: it.dosageGrams, notes: it.notes||'' }; }) : [newRxDraftItem()];
+        var _doses = Number(x.doses) || 1;
+        var _dd = Number(x.decoctDoses) || 0;
+        return { id: x.id || null, formulaType: x.formulaType || 'granule', items: _items, usageInstructions: x.usageInstructions || '', doses: _doses, dispenseMode: x.dispenseMode || 'herb_pickup', decoctDoses: _dd > 0 ? _dd : _doses, _decoctFollow: !(_dd > 0) };
+      });
+      if(!rxDraft.rxList.length) rxDraft.rxList = [newRxDraftRx()];
+      var _bkRx = _srcRx.find(function(x){ return x.bookingId; });
+      rxDraft.bookingId = (_bkRx && _bkRx.bookingId) || null;
+      var _hasHerb = rxDraft.rxList.some(function(rx){ return (rx.items||[]).some(function(it){ return it.herbName && String(it.herbName).trim() && it.dosageGrams; }); });
       // 处方区块是否勾选只取决于"有没有药材"；治疗 / 商品已独立成卡片，不再依赖勾选处方
       rxDraft.enabled = _hasHerb;
     } else {
-      rxDraft = { enabled:false, formulaType:'granule', items:[{herbName:'',dosageGrams:'',notes:''}], usageInstructions:'', treatments:[], products:[], couponCode:'', couponApplied:false, manualDiscount:0, deliveryFee:0, paymentMethod:'cash', bookingId:null, doses:1, dispenseMode:'herb_pickup', decoctDoses:1, _decoctFollow:true };
+      rxDraft = { enabled:false, rxList:[newRxDraftRx()], treatments:[], products:[], couponCode:'', couponApplied:false, manualDiscount:0, deliveryFee:0, paymentMethod:'cash', bookingId:null };
     }
     r.tongueShape = r.tongueShape || [];
     r.pulseType = r.pulseType || [];
@@ -1377,18 +1379,8 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       + '<label class="rx-enable-row"><input type="checkbox" id="rxEnableCheck"> 本次就诊同时开具中药处方</label>'
       + '<div id="rxBlock" style="display:none;margin-top:14px;">'
       + '<div class="field"><label>关联预约（可选——处方与治疗 / 商品会写入该预约的收据明细，打印单子更快）</label><select id="rxBkSelectMR"><option value="">不关联预约</option></select></div>'
-      + '<div class="field"><label>配方类型</label><select id="rxTypeSelect"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="custom">配方</option></select></div>'
-      + '<div class="two-col">'
-      + '<div class="field"><label>中药剂数（总剂数）</label><input type="number" id="rxDosesMRInput" min="1" value="'+(Number(rxDraft.doses)||1)+'"></div>'
-      + '<div class="field"><label>取药/加工方式</label><select id="rxDispenseMRInput"></select></div>'
-      + '</div>'
-      + '<div class="field" id="decoctDosesField" style="display:none;"><label>代煎剂数（默认同总剂数，只需代煎部分时可改小；不需要代煎请选「中药自取/中药配送」）</label><input type="number" id="rxDecoctDosesMRInput" min="0" value="'+(Number(rxDraft.decoctDoses)||Number(rxDraft.doses)||1)+'"></div>'
-      + '<div id="decoctHintMR" style="font-size:12.5px;color:var(--ink-soft);"></div>'
-      + '<div class="rx-from-formula"><select id="rxLoadFormulaSelect"><option value="">从我的协定方载入…</option></select><button type="button" class="btn-small" id="rxLoadFormulaBtn">载入</button></div>'
-      + '<div class="field"><label>药材明细</label><div id="rxHerbList"></div>'
-      + '<button type="button" class="btn-secondary" id="rxAddHerbBtn" style="margin-top:6px;">+ 添加一味药</button>'
-      + '<div style="font-size:12px;color:var(--ink-soft);margin-top:10px;">药材名称、剂量、煎法备注完全由您填写，软件不提供剂量建议。</div></div>'
-      + '<div class="field"><label>服法</label><textarea id="rxUsageInput" placeholder="例如：每日一剂，分三次饭后温服"></textarea></div>'
+      + '<div id="rxCardsContainer"></div>'
+      + '<button type="button" class="btn-secondary" id="rxAddRxBtn" style="margin-top:4px;">+ 添加处方</button>'
       + '</div>'
       + '</div>'
 
@@ -1755,26 +1747,29 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       });
     }
 
-    // ---- 实时金额汇总（口径与 openInvoicePrint 一致）----
-    function rxHerbSubtotal(){
-      if(!rxDraft.enabled || !HERB_PRICE_MAP) return 0;
-      var dosesInp = document.getElementById('rxDosesMRInput');
-      var doses = Number(dosesInp && dosesInp.value) || Number(rxDraft.doses) || 1;
-      var perDose = rxDraft.items.reduce(function(s, it){
+    // ---- 实时金额汇总（口径与 openInvoicePrint 一致；同次就诊可开多张处方，逐张算小计再汇总）----
+    function isDecoctRx(rx){
+      return !!rx && rx.formulaType === 'decoction' && (rx.dispenseMode === 'decoct_pickup' || rx.dispenseMode === 'decoct_delivery');
+    }
+    function rxSubtotalOf(rx){
+      if(!rx) return 0;
+      var pm = HERB_PRICE_MAP || {};
+      var doses = Number(rx.doses) || 1;
+      var perDose = (rx.items||[]).reduce(function(s, it){
         if(!it.herbName || !it.dosageGrams) return s;
-        var price = Number(it.pricePerGram) || Number(HERB_PRICE_MAP[it.herbName]) || 0;
+        var price = Number(it.pricePerGram) || Number(pm[it.herbName]) || 0;
         return s + price * (Number(it.dosageGrams)||0);
       }, 0);
       var total = perDose * doses;
-      var ftInp = document.getElementById('rxTypeSelect'), modeInp = document.getElementById('rxDispenseMRInput');
-      var ft = ftInp ? ftInp.value : rxDraft.formulaType;
-      var mode = modeInp ? modeInp.value : rxDraft.dispenseMode;
-      if(ft === 'decoction' && (mode==='decoct_pickup' || mode==='decoct_delivery')){
-        var ddInp = document.getElementById('rxDecoctDosesMRInput');
-        var dd = Number(ddInp && ddInp.value) || doses;
+      if(isDecoctRx(rx)){
+        var dd = Number(rx.decoctDoses) || doses;
         total += dd * 8;
       }
       return total;
+    }
+    function rxHerbSubtotal(){
+      if(!rxDraft.enabled) return 0;
+      return (rxDraft.rxList||[]).reduce(function(s, rx){ return s + rxSubtotalOf(rx); }, 0);
     }
     function renderAmountSummary(){
       var box = document.getElementById('rxAmountSummary');
@@ -1784,6 +1779,10 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       var prodOrigSum = rxDraft.products.reduce(function(s,p){ return s + (Number(p.origPrice)||Number(p.unitPrice)||0)*(Number(p.qty)||1); }, 0);
       var couponSavings = rxDraft.couponApplied ? (prodOrigSum - prodSum) : 0;
       var rxSum = rxHerbSubtotal();
+      // 同步刷新每张处方卡的小计
+      if(rxDraft.enabled){
+        (rxDraft.rxList||[]).forEach(function(rx, ri){ updateRxCardSubtotal(ri); });
+      }
       var manualInp = document.getElementById('rxManualDiscInput');
       var manual = Number(manualInp && manualInp.value) || 0;
       var delivInp = document.getElementById('rxDeliveryFeeInput');
@@ -1830,8 +1829,9 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       herbNamesCache = Object.keys(HERB_PRICE_MAP);
       return herbNamesCache;
     }
-    function renderRhxSuggest(inp, sug, q){
+    function renderRhxSuggest(inp, sug, q, rxIndex){
       q = (q||'').trim().toLowerCase();
+      if(!sug){ return; }
       if(!q){ sug.style.display='none'; return; }
       var names = Object.keys(HERB_PRICE_MAP || {});
       if(!names.length){ sug.style.display='none'; return; }
@@ -1846,62 +1846,205 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
       sug.innerHTML = hits.map(function(h){ return '<div data-rhs-pick="'+h.replace(/"/g,'&quot;')+'" style="padding:7px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #f0f0f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+h+'</div>'; }).join('');
       sug.style.display='block';
       sug.querySelectorAll('[data-rhs-pick]').forEach(function(opt){
-        opt.addEventListener('mousedown', function(ev){ ev.preventDefault(); var v=this.getAttribute('data-rhs-pick'); inp.value=v; rxDraft.items[Number(inp.getAttribute('data-rxh-name'))].herbName=v; sug.style.display='none'; });
-      });
-    }
-    function wireRxHerbAutocomplete(){
-      document.querySelectorAll('[data-rxh-name]').forEach(function(inp){
-        var sug = inp.parentNode.querySelector('.rhx-s');
-        if(!sug) return;
-        inp.addEventListener('input', async function(){
-          rxDraft.items[Number(this.getAttribute('data-rxh-name'))].herbName = this.value;
-          await ensureHerbNames();
-          renderRhxSuggest(this, sug, this.value);
+        opt.addEventListener('mousedown', function(ev){
+          ev.preventDefault();
+          var v=this.getAttribute('data-rhs-pick');
+          inp.value=v;
+          var _rx = (rxDraft.rxList||[])[rxIndex];
+          if(_rx){ _rx.items[Number(inp.getAttribute('data-rxh-name'))].herbName=v; updateRxCardSubtotal(rxIndex); }
+          renderAmountSummary();
+          sug.style.display='none';
         });
-        inp.addEventListener('focus', async function(){
-          await ensureHerbNames();
-          renderRhxSuggest(this, sug, this.value);
-        });
-        inp.addEventListener('blur', function(){ setTimeout(function(){ sug.style.display='none'; }, 160); });
       });
     }
     var formulaLib = [];
-    function renderRxHerbList(){
-      var el = document.getElementById('rxHerbList');
-      if(!el) return;
-      el.innerHTML = rxDraft.items.map(function(it, i){
-        return '<div class="herb-item-row herb-num">'
-          + '<span class="herb-no">'+(i+1)+'</span>'
-          + '<div style="position:relative;min-width:0;">'
-          + '<input type="text" placeholder="药材名称（支持拼音/单字联想）" data-rxh-name="'+i+'" value="'+escapeHtml(it.herbName)+'" style="width:100%;box-sizing:border-box;">'
-          + '<div class="rhx-s" data-rhs="'+i+'" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #ddd;border-radius:8px;max-height:180px;overflow:auto;z-index:60;box-shadow:0 6px 18px rgba(0,0,0,.12);"></div>'
-          + '</div>'
-          + '<input type="text" placeholder="剂量(g)" data-rxh-dose="'+i+'" value="'+it.dosageGrams+'">'
-          + '<input type="text" placeholder="煎法备注（选填）" data-rxh-notes="'+i+'" value="'+it.notes+'">'
-          + '<button type="button" class="remove-herb" data-rxh-rm="'+i+'">×</button>'
-          + '</div>';
-      }).join('');
-      document.querySelectorAll('[data-rxh-name]').forEach(function(inp){ inp.addEventListener('input', function(){ rxDraft.items[Number(this.getAttribute('data-rxh-name'))].herbName = this.value; renderAmountSummary(); }); });
-      wireRxHerbAutocomplete();
-      document.querySelectorAll('[data-rxh-dose]').forEach(function(inp){ inp.addEventListener('input', function(){ rxDraft.items[Number(this.getAttribute('data-rxh-dose'))].dosageGrams = this.value; renderAmountSummary(); }); });
-      document.querySelectorAll('[data-rxh-notes]').forEach(function(inp){ inp.addEventListener('input', function(){ rxDraft.items[Number(this.getAttribute('data-rxh-notes'))].notes = this.value; }); });
-      document.querySelectorAll('[data-rxh-rm]').forEach(function(btn){ btn.addEventListener('click', function(){ if(rxDraft.items.length<=1) return; rxDraft.items.splice(Number(this.getAttribute('data-rxh-rm')),1); renderRxHerbList(); renderAmountSummary(); }); });
+    // 协定方下拉：填入已加载的 formulaLib（不重建卡片，保留已输入内容）
+    function populateFormulaSelects(){
+      var cont = document.getElementById('rxCardsContainer');
+      if(!cont) return;
+      cont.querySelectorAll('[data-rx-formula-sel]').forEach(function(sel){
+        var prev = sel.value;
+        sel.innerHTML = '<option value="">从我的协定方载入…</option>' + (formulaLib||[]).map(function(f){ return '<option value="'+f.id+'">'+escapeHtml(f.name+'（'+(FORMULA_TYPE_LABELS[(f.formula_type||f.formulaType)]||'')+'）')+'</option>'; }).join('');
+        if(prev){ sel.value = prev; }
+      });
     }
     function loadFormulaOptions(){
-      var sel = document.getElementById('rxLoadFormulaSelect');
-      if(!sel) return;
       fetch(API_BASE + '/admin/personal-formulas', { headers: { 'Authorization': 'Bearer ' + authToken } })
         .then(function(res){ return res.ok ? res.json() : []; })
-        .then(function(list){ formulaLib = list; sel.innerHTML = '<option value="">从我的协定方载入…</option>' + list.map(function(f){ return '<option value="'+f.id+'">'+f.name+'（'+FORMULA_TYPE_LABELS[(f.formula_type||f.formulaType)]+'）</option>'; }).join(''); })
+        .then(function(list){ formulaLib = list || []; populateFormulaSelects(); })
         .catch(function(){});
+    }
+    // ---- 多张处方卡片（同一次就诊可开多张中药处方） ----
+    function rxCardEl(ri){ return document.querySelector('#rxCardsContainer [data-rx-card="'+ri+'"]'); }
+    function updateRxCardSubtotal(ri){
+      var rx = (rxDraft.rxList||[])[ri], card = rxCardEl(ri);
+      if(!rx || !card) return;
+      var sub = card.querySelector('[data-rx-sub]');
+      if(sub) sub.textContent = '本处方小计 RM' + rxSubtotalOf(rx).toFixed(2);
+    }
+    function rxHintText(rx){
+      var doses = Number(rx.doses) || 1;
+      if(isDecoctRx(rx)){
+        var dd = Number(rx.decoctDoses) || doses;
+        return '饮片代煎费 RM8/剂 × ' + dd + ' 剂 = RM' + (8*dd).toFixed(2) + (dd !== doses ? '（中药费仍按总剂数 ' + doses + ' 剂计算）' : '（随处方自动计入中药费）');
+      }
+      if(rx.formulaType !== 'decoction') return '当前剂型无需煎煮，直接配药取/送。';
+      return '选择"中药自取/中药配送"则不开代煎，按生药直接交付。';
+    }
+    function refreshRxCardUI(ri){
+      var rx = (rxDraft.rxList||[])[ri], card = rxCardEl(ri);
+      if(!rx || !card) return;
+      var isDecoct = isDecoctRx(rx);
+      var doses = Number(rx.doses) || 1;
+      var ddField = card.querySelector('[data-rx-decoct-field]');
+      var ddInp = card.querySelector('[data-rx-decoct]');
+      if(isDecoct && rx._decoctFollow && ddInp && String(Number(ddInp.value)||1) !== String(doses)){
+        ddInp.value = doses; rx.decoctDoses = doses;
+      }
+      if(ddField) ddField.style.display = isDecoct ? '' : 'none';
+      var hint = card.querySelector('[data-rx-decoct-hint]');
+      if(hint) hint.textContent = rxHintText(rx);
+      var sub = card.querySelector('[data-rx-sub]');
+      if(sub) sub.textContent = '本处方小计 RM' + rxSubtotalOf(rx).toFixed(2);
+    }
+    function bindRxCardEvents(cont){
+      cont.querySelectorAll('[data-rx-card]').forEach(function(card){
+        var ri = Number(card.getAttribute('data-rx-card'));
+        var rx = (rxDraft.rxList||[])[ri];
+        if(!rx) return;
+        // 配方类型
+        var typeSel = card.querySelector('[data-rx-type]');
+        if(typeSel) typeSel.addEventListener('change', function(){
+          rx.formulaType = this.value;
+          if(!isDecoctRx(rx) && (rx.dispenseMode==='decoct_pickup' || rx.dispenseMode==='decoct_delivery')) rx.dispenseMode = 'herb_pickup';
+          renderRxCards(); renderAmountSummary();
+        });
+        // 取药/加工方式
+        var dispSel = card.querySelector('[data-rx-disp]');
+        if(dispSel) dispSel.addEventListener('change', function(){ rx.dispenseMode = this.value; refreshRxCardUI(ri); renderAmountSummary(); });
+        // 中药剂数
+        card.querySelectorAll('[data-rx-doses]').forEach(function(inp){
+          var onDose = function(){ rx.doses = Number(inp.value) || 1; if(rx._decoctFollow) rx.decoctDoses = rx.doses; refreshRxCardUI(ri); renderAmountSummary(); };
+          inp.addEventListener('input', onDose); inp.addEventListener('change', onDose);
+        });
+        // 代煎剂数
+        var ddInp = card.querySelector('[data-rx-decoct]');
+        if(ddInp){
+          var onDd = function(){ rx.decoctDoses = Number(ddInp.value) || 0; rx._decoctFollow = false; refreshRxCardUI(ri); renderAmountSummary(); };
+          ddInp.addEventListener('input', onDd); ddInp.addEventListener('change', onDd);
+        }
+        // 药材明细
+        var listEl = card.querySelector('[data-rx-herb-list]');
+        if(listEl){
+          listEl.querySelectorAll('[data-rxh-name]').forEach(function(inp){
+            var idx = Number(inp.getAttribute('data-rxh-name'));
+            var sug = inp.parentNode.querySelector('.rhx-s');
+            inp.addEventListener('input', function(){ rx.items[idx].herbName = this.value; updateRxCardSubtotal(ri); renderAmountSummary(); });
+            inp.addEventListener('input', async function(){ await ensureHerbNames(); renderRhxSuggest(this, sug, this.value, ri); });
+            inp.addEventListener('focus', async function(){ await ensureHerbNames(); renderRhxSuggest(this, sug, this.value, ri); });
+            inp.addEventListener('blur', function(){ setTimeout(function(){ if(sug) sug.style.display='none'; }, 160); });
+          });
+          listEl.querySelectorAll('[data-rxh-dose]').forEach(function(inp){
+            var idx = Number(inp.getAttribute('data-rxh-dose'));
+            inp.addEventListener('input', function(){ rx.items[idx].dosageGrams = this.value; updateRxCardSubtotal(ri); renderAmountSummary(); });
+          });
+          listEl.querySelectorAll('[data-rxh-notes]').forEach(function(inp){
+            var idx = Number(inp.getAttribute('data-rxh-notes'));
+            inp.addEventListener('input', function(){ rx.items[idx].notes = this.value; });
+          });
+          listEl.querySelectorAll('[data-rxh-rm]').forEach(function(btn){
+            btn.addEventListener('click', function(){
+              if(rx.items.length<=1) return;
+              rx.items.splice(Number(this.getAttribute('data-rxh-rm')),1);
+              renderRxCards(); renderAmountSummary();
+            });
+          });
+        }
+        var addHerbBtn = card.querySelector('[data-rx-add-herb]');
+        if(addHerbBtn) addHerbBtn.addEventListener('click', function(){ rx.items.push(newRxDraftItem()); renderRxCards(); });
+        var usageEl = card.querySelector('[data-rx-usage]');
+        if(usageEl) usageEl.addEventListener('input', function(){ rx.usageInstructions = this.value; });
+        // 载入协定方
+        var fBtn = card.querySelector('[data-rx-formula-btn]');
+        if(fBtn) fBtn.addEventListener('click', function(){
+          var sel = card.querySelector('[data-rx-formula-sel]');
+          var f = null;
+          for(var i=0;i<formulaLib.length;i++){ if(formulaLib[i].id===sel.value){ f = formulaLib[i]; break; } }
+          if(!f){ showToast('请先选择一个协定方'); return; }
+          rx.formulaType = (f.formula_type||f.formulaType) || 'granule';
+          rx.items = (f.items && f.items.length) ? f.items.map(function(it){ return {herbName:it.herbName, dosageGrams:it.dosageGrams, notes:it.notes||''}; }) : [newRxDraftItem()];
+          rx.usageInstructions = (f.usage_instructions||f.usageInstructions) || '';
+          if(!isDecoctRx(rx) && (rx.dispenseMode==='decoct_pickup' || rx.dispenseMode==='decoct_delivery')) rx.dispenseMode = 'herb_pickup';
+          renderRxCards(); renderAmountSummary();
+          showToast('已载入协定方「'+f.name+'」，可加减调整');
+        });
+        // 删除此处方（保存时生效：已入库的处方在保存成功后统一 DELETE）
+        var delBtn = card.querySelector('[data-rx-del]');
+        if(delBtn) delBtn.addEventListener('click', function(){
+          if((rxDraft.rxList||[]).length <= 1) return;
+          var idx = Number(this.getAttribute('data-rx-del'));
+          var target = rxDraft.rxList[idx];
+          if(!target) return;
+          if(!confirm('确定移除「处方 ' + (idx+1) + '」吗？保存病历后生效。')) return;
+          if(target.id){ rxDraft.deletedRxIds = rxDraft.deletedRxIds || []; rxDraft.deletedRxIds.push(target.id); }
+          rxDraft.rxList.splice(idx, 1);
+          renderRxCards(); renderAmountSummary();
+          showToast('已移除处方 ' + (idx+1) + '，保存病历后生效');
+        });
+      });
+    }
+    function renderRxCards(){
+      var cont = document.getElementById('rxCardsContainer');
+      if(!cont) return;
+      var list = rxDraft.rxList || [];
+      var multi = list.length > 1;
+      cont.innerHTML = list.map(function(rx, ri){
+        var opts = (rx.formulaType === 'decoction')
+          ? [{v:'decoct_pickup',l:'代煎自取'},{v:'decoct_delivery',l:'代煎代送'},{v:'herb_pickup',l:'中药自取'},{v:'herb_delivery',l:'中药配送'}]
+          : [{v:'herb_pickup',l:'中药自取'},{v:'herb_delivery',l:'中药配送'}];
+        if(!opts.some(function(o){ return o.v === rx.dispenseMode; })) rx.dispenseMode = opts[0].v;
+        var dispOpts = opts.map(function(o){ return '<option value="'+o.v+'"'+(o.v===rx.dispenseMode?' selected':'')+'>'+o.l+'</option>'; }).join('');
+        var itemsHtml = (rx.items||[]).map(function(it, i){
+          return '<div class="herb-item-row herb-num">'
+            + '<span class="herb-no">'+(i+1)+'</span>'
+            + '<div style="position:relative;min-width:0;">'
+            + '<input type="text" placeholder="药材名称（支持拼音/单字联想）" data-rxh-name="'+i+'" value="'+escapeHtml(it.herbName||'')+'" style="width:100%;box-sizing:border-box;">'
+            + '<div class="rhx-s" data-rhs="'+i+'" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #ddd;border-radius:8px;max-height:180px;overflow:auto;z-index:60;box-shadow:0 6px 18px rgba(0,0,0,.12);"></div>'
+            + '</div>'
+            + '<input type="text" placeholder="剂量(g)" data-rxh-dose="'+i+'" value="'+escapeHtml(it.dosageGrams||'')+'">'
+            + '<input type="text" placeholder="煎法备注（选填）" data-rxh-notes="'+i+'" value="'+escapeHtml(it.notes||'')+'">'
+            + '<button type="button" class="remove-herb" data-rxh-rm="'+i+'">×</button>'
+            + '</div>';
+        }).join('');
+        return '<div class="rx-card" data-rx-card="'+ri+'" style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#fbfbfa;">'
+          + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
+          + '<div style="font-size:13.5px;font-weight:700;">处方 ' + (ri+1) + '（共 ' + list.length + ' 张）</div>'
+          + (multi ? '<button type="button" class="btn-small" data-rx-del="'+ri+'" style="color:#c0392b;border-color:#e6b0aa;">删除此处方</button>' : '')
+          + '</div>'
+          + '<div class="field"><label>配方类型</label><select data-rx-type="'+ri+'"><option value="granule"'+(rx.formulaType==='granule'?' selected':'')+'>颗粒剂</option><option value="decoction"'+(rx.formulaType==='decoction'?' selected':'')+'>饮片</option><option value="custom"'+(rx.formulaType==='custom'?' selected':'')+'>配方</option></select></div>'
+          + '<div class="two-col">'
+          + '<div class="field"><label>中药剂数（总剂数）</label><input type="number" data-rx-doses="'+ri+'" min="1" value="'+(Number(rx.doses)||1)+'"></div>'
+          + '<div class="field"><label>取药/加工方式</label><select data-rx-disp="'+ri+'">'+dispOpts+'</select></div>'
+          + '</div>'
+          + '<div class="field" data-rx-decoct-field="'+ri+'" style="display:none;"><label>代煎剂数（默认同总剂数，只需代煎部分时可改小；不需要代煎请选「中药自取/中药配送」）</label><input type="number" data-rx-decoct="'+ri+'" min="0" value="'+(Number(rx.decoctDoses)||Number(rx.doses)||1)+'"></div>'
+          + '<div data-rx-decoct-hint="'+ri+'" style="font-size:12.5px;color:var(--ink-soft);"></div>'
+          + '<div class="rx-from-formula"><select data-rx-formula-sel="'+ri+'"><option value="">从我的协定方载入…</option></select><button type="button" class="btn-small" data-rx-formula-btn="'+ri+'">载入</button></div>'
+          + '<div class="field"><label>药材明细</label><div data-rx-herb-list="'+ri+'">'+itemsHtml+'</div>'
+          + '<button type="button" class="btn-secondary" data-rx-add-herb="'+ri+'" style="margin-top:6px;">+ 添加一味药</button>'
+          + '<div style="font-size:12px;color:var(--ink-soft);margin-top:10px;">药材名称、剂量、煎法备注完全由您填写，软件不提供剂量建议。</div></div>'
+          + '<div class="field"><label>服法</label><textarea data-rx-usage="'+ri+'" placeholder="例如：每日一剂，分三次饭后温服">'+escapeHtml(rx.usageInstructions||'')+'</textarea></div>'
+          + '<div data-rx-sub="'+ri+'" style="font-size:13px;font-weight:700;text-align:right;">本处方小计 RM0.00</div>'
+          + '</div>';
+      }).join('');
+      populateFormulaSelects();
+      bindRxCardEvents(cont);
+      list.forEach(function(rx, ri){ refreshRxCardUI(ri); });
     }
     var rxChk = document.getElementById('rxEnableCheck');
     rxChk.checked = rxDraft.enabled;
     document.getElementById('rxBlock').style.display = rxDraft.enabled ? '' : 'none';
-    document.getElementById('rxTypeSelect').value = rxDraft.formulaType;
-    document.getElementById('rxUsageInput').value = rxDraft.usageInstructions;
     // 处方区块内（协定方 / 药材 / 关联预约）仅在勾选时加载
-    if(rxDraft.enabled){ loadFormulaOptions(); renderRxHerbList(); loadBookingOptions(); }
+    if(rxDraft.enabled){ loadFormulaOptions(); renderRxCards(); loadBookingOptions(); }
     // 治疗 / 商品 / 折扣区块已与处方解耦，无论是否开处方都始终加载
     loadPriceList(); renderRxTreatList();
     loadShopProducts();
@@ -1918,7 +2061,8 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
             if(histPhone !== r.patientPhone) return; // 页面已切换
             var recs = (rows || []).map(function(x){
                 var m = Object.assign({ id: x.id, visitDate: x.visit_date, patientName: x.patient_name }, x.data);
-                if(x.lastRx) m.lastRx = x.lastRx; // 该病历关联的处方（药材/服法/剂型/剂数）
+                if(x.lastRx) m.lastRx = x.lastRx; // 该病历关联的最近一份处方（旧字段兼容）
+                if(x.rxList) m.rxList = x.rxList; // 该病历关联的全部处方（同次就诊可开多张）
                 return m;
               })
               .filter(function(x){ return !x._deleted; });
@@ -1958,10 +2102,10 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
                 if(tongueBits.length) tonguePulse.push('舌象：' + tongueBits.join('，'));
                 if(pulseTxt) tonguePulse.push('脉象：' + pulseTxt);
                 if(rc.pulseNotes) tonguePulse.push('脉诊备注：' + rc.pulseNotes);
-                // 处方内容：该次病历关联的处方（药材 + 剂量 + 剂型/剂数 + 服法）
-                var lrx = rc.lastRx;
-                var rxHtml = '';
-                if(lrx && ((lrx.items && lrx.items.length) || lrx.usageInstructions)){
+                // 处方内容：该次病历关联的全部处方（兼容旧数据 lastRx）
+                var _rxs = (rc.rxList && rc.rxList.length) ? rc.rxList : (rc.lastRx ? [rc.lastRx] : []);
+                var rxHtml = _rxs.map(function(lrx, lri){
+                  if(!lrx || !((lrx.items && lrx.items.length) || lrx.usageInstructions)) return '';
                   var rxType = FORMULA_TYPE_LABELS[lrx.formulaType] || lrx.formulaType || '';
                   var rxMeta = [];
                   if(rxType) rxMeta.push(rxType);
@@ -1969,9 +2113,9 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
                   var herbTxt = (lrx.items || []).filter(function(it){ return it && it.herbName; }).map(function(it){
                     return it.herbName + (it.dosageGrams ? ' ' + it.dosageGrams + 'g' : '') + (it.notes ? '（' + it.notes + '）' : '');
                   }).join('、');
-                  rxHtml = '<div style="font-size:12.5px;color:var(--ink-soft);margin-top:2px;white-space:pre-wrap;">处方' + (rxMeta.length ? '（' + rxMeta.join(' · ') + '）' : '') + '：' + escapeHtml(herbTxt || '（无药材）') + '</div>'
+                  return '<div style="font-size:12.5px;color:var(--ink-soft);margin-top:2px;white-space:pre-wrap;">处方' + (_rxs.length > 1 ? (lri+1) : '') + (rxMeta.length ? '（' + rxMeta.join(' · ') + '）' : '') + '：' + escapeHtml(herbTxt || '（无药材）') + '</div>'
                     + (lrx.usageInstructions ? '<div style="font-size:12.5px;color:var(--ink-soft);margin-top:2px;white-space:pre-wrap;">服法：' + escapeHtml(lrx.usageInstructions) + '</div>' : '');
-                }
+                }).join('');
                 return '<div class="prev-rec-row" style="padding:9px 0;border-bottom:1px solid var(--line);">'
                   + '<div style="font-weight:700;font-size:13.5px;">' + escapeHtml(rc.visitDate) + ' · ' + escapeHtml(rc.tcmDiagnosis || '（未填写诊断）') + (rc.syndromePattern ? ' · ' + escapeHtml(rc.syndromePattern) : '') + '</div>'
                   + (rc.chiefComplaint ? '<div style="font-size:12.5px;color:var(--ink-soft);margin-top:2px;white-space:pre-wrap;">主诉：' + escapeHtml(rc.chiefComplaint) + '</div>' : '')
@@ -1990,60 +2134,14 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
     document.getElementById('rxEnableCheck').addEventListener('change', function(){
       rxDraft.enabled = this.checked;
       document.getElementById('rxBlock').style.display = this.checked ? '' : 'none';
-      if(this.checked){ loadFormulaOptions(); renderRxHerbList(); loadBookingOptions(); }
+      if(this.checked){ loadFormulaOptions(); renderRxCards(); loadBookingOptions(); }
     });
-    document.getElementById('rxTypeSelect').addEventListener('change', function(){ rxDraft.formulaType = this.value; renderRxDispenseMR(); });
-    function renderRxDispenseMR(){
-      var sel = document.getElementById('rxDispenseMRInput');
-      if(!sel) return;
-      var ft = document.getElementById('rxTypeSelect').value;
-      var opts = (ft === 'decoction')
-        ? [{v:'decoct_pickup',l:'代煎自取'},{v:'decoct_delivery',l:'代煎代送'},{v:'herb_pickup',l:'中药自取'},{v:'herb_delivery',l:'中药配送'}]
-        : [{v:'herb_pickup',l:'中药自取'},{v:'herb_delivery',l:'中药配送'}];
-      var prev = rxDraft.dispenseMode;
-      sel.innerHTML = opts.map(function(o){ return '<option value="'+o.v+'"'+(o.v===prev?' selected':'')+'>'+o.l+'</option>'; }).join('');
-      if(!prev || !opts.some(function(o){ return o.v===prev; })) sel.selectedIndex = 0;
-      rxDraft.dispenseMode = sel.value;
-      updateDecoctHintMR();
-    }
-    function updateDecoctHintMR(){
-      var hint = document.getElementById('decoctHintMR');
-      if(!hint) return;
-      var ft = document.getElementById('rxTypeSelect').value;
-      var mode = document.getElementById('rxDispenseMRInput').value;
-      var doses = Number(document.getElementById('rxDosesMRInput').value) || 1;
-      var ddInp = document.getElementById('rxDecoctDosesMRInput');
-      var ddField = document.getElementById('decoctDosesField');
-      var isDecoct = ft === 'decoction' && (mode === 'decoct_pickup' || mode === 'decoct_delivery');
-      if(ddField){
-        ddField.style.display = isDecoct ? '' : 'none';
-        if(isDecoct && ddInp && rxDraft._decoctFollow && String(Number(ddInp.value)||1) !== String(doses)){
-          ddInp.value = doses; rxDraft.decoctDoses = doses;
-        }
-      }
-      if(isDecoct){
-        var dd = ddInp ? Number(ddInp.value) || doses : doses;
-        var fee = 8 * dd;
-        hint.textContent = '饮片代煎费 RM8/剂 × ' + dd + ' 剂 = RM' + fee.toFixed(2) + (dd !== doses ? '（中药费仍按总剂数 ' + doses + ' 剂计算）' : '（随处方自动计入中药费）');
-      } else if(ft !== 'decoction'){
-        hint.textContent = '当前剂型无需煎煮，直接配药取/送。';
-      } else {
-        hint.textContent = '选择"中药自取/中药配送"则不开代煎，按生药直接交付。';
-      }
-    }
-    var dmSel = document.getElementById('rxDispenseMRInput');
-    if(dmSel){
-      renderRxDispenseMR();
-      dmSel.addEventListener('change', function(){ rxDraft.dispenseMode = this.value; updateDecoctHintMR(); renderAmountSummary(); });
-      document.getElementById('rxDosesMRInput').addEventListener('input', function(){ rxDraft.doses = Number(this.value) || 1; if(rxDraft._decoctFollow) rxDraft.decoctDoses = rxDraft.doses; updateDecoctHintMR(); renderAmountSummary(); });
-      document.getElementById('rxDosesMRInput').addEventListener('change', function(){ rxDraft.doses = Number(this.value) || 1; if(rxDraft._decoctFollow) rxDraft.decoctDoses = rxDraft.doses; updateDecoctHintMR(); renderAmountSummary(); });
-      var ddInp = document.getElementById('rxDecoctDosesMRInput');
-      if(ddInp){
-        ddInp.addEventListener('input', function(){ rxDraft.decoctDoses = Number(this.value) || 0; rxDraft._decoctFollow = false; updateDecoctHintMR(); renderAmountSummary(); });
-        ddInp.addEventListener('change', function(){ rxDraft.decoctDoses = Number(this.value) || 0; rxDraft._decoctFollow = false; updateDecoctHintMR(); renderAmountSummary(); });
-      }
-    }
-    document.getElementById('rxAddHerbBtn').addEventListener('click', function(){ rxDraft.items.push({herbName:'',dosageGrams:'',notes:''}); renderRxHerbList(); });
+    document.getElementById('rxAddRxBtn').addEventListener('click', function(){
+      if(!rxDraft.rxList) rxDraft.rxList = [];
+      rxDraft.rxList.push(newRxDraftRx());
+      renderRxCards();
+      renderAmountSummary();
+    });
     document.getElementById('rxBkSelectMR').addEventListener('change', function(){ rxDraft.bookingId = this.value || null; });
     document.getElementById('rxAddTreatBtn').addEventListener('click', function(){
       var nameInp = document.getElementById('rxTreatNameInput');
@@ -2125,20 +2223,6 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
     document.getElementById('rxManualDiscInput').addEventListener('input', function(){
       rxDraft.manualDiscount = Number(this.value) || 0; renderAmountSummary();
     });
-    document.getElementById('rxUsageInput').addEventListener('input', function(){ rxDraft.usageInstructions = this.value; });
-    document.getElementById('rxLoadFormulaBtn').addEventListener('click', function(){
-      var sel = document.getElementById('rxLoadFormulaSelect');
-      var f = null;
-      for(var i=0;i<formulaLib.length;i++){ if(formulaLib[i].id===sel.value){ f = formulaLib[i]; break; } }
-      if(!f){ showToast('请先选择一个协定方'); return; }
-      rxDraft.formulaType = (f.formula_type||f.formulaType) || 'granule';
-      rxDraft.items = (f.items && f.items.length) ? f.items.map(function(it){ return {herbName:it.herbName, dosageGrams:it.dosageGrams, notes:it.notes||''}; }) : [{herbName:'',dosageGrams:'',notes:''}];
-      rxDraft.usageInstructions = (f.usage_instructions||f.usageInstructions) || '';
-      document.getElementById('rxTypeSelect').value = rxDraft.formulaType;
-      document.getElementById('rxUsageInput').value = rxDraft.usageInstructions;
-      renderRxHerbList();
-      showToast('已载入协定方「'+f.name+'」，可加减调整');
-    });
 
     // 核心保存逻辑：病历 + 处方，返回 {ok, savedMrId, rxItems, treatments}
     async function saveRecordCore(){
@@ -2186,18 +2270,40 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
         savedMrId = savedRecord && savedRecord.id;
 
         // 只有勾选"开处方"且确实有药材，才创建 / 更新处方——只开治疗或商品时不再产生空处方
-        rxItems = rxDraft.enabled
-          ? rxDraft.items.filter(function(it){ return it.herbName && String(it.herbName).trim() && it.dosageGrams; })
-          : [];
         treatments = rxDraft.treatments || [];
-        if(rxItems.length){
-          var rxPayload = { patientName: r.patientName, patientPhone: r.patientPhone, medicalRecordId: savedMrId || null, bookingId: rxDraft.bookingId || null, formulaType: rxDraft.formulaType, items: rxItems, usageInstructions: rxDraft.usageInstructions || '', treatments: treatments, doses: Number(rxDraft.doses) || 1, decoctDoses: Number(rxDraft.decoctDoses) || 0, dispenseMode: rxDraft.dispenseMode || 'herb_pickup' };
-          try {
-            // [fixed] 编辑已有病历且已有处方时更新原处方，避免每次编辑都新建重复处方
-            var editRx = !!(r.id && r.lastRx && r.lastRx.id);
-            var rxRes = await fetch(editRx ? (API_BASE + '/admin/prescriptions/' + encodeURIComponent(r.lastRx.id)) : (API_BASE + '/admin/prescriptions'), { method: editRx ? 'PUT' : 'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+authToken}, body: JSON.stringify(rxPayload) });
-            showToast(rxRes.ok ? '病历与处方已保存' : '病历已保存，但处方提交失败');
-          } catch(e2){ showToast('病历已保存，但处方提交失败'); }
+        var rxGroups = [];
+        if(rxDraft.enabled){
+          (rxDraft.rxList || []).forEach(function(rx){
+            var its = (rx.items||[]).filter(function(it){ return it.herbName && String(it.herbName).trim() && it.dosageGrams; });
+            if(!its.length) return;
+            rxGroups.push({ id: rx.id || null, formulaType: rx.formulaType || 'granule', items: its, usageInstructions: rx.usageInstructions || '', doses: Number(rx.doses) || 1, decoctDoses: Number(rx.decoctDoses) || 0, dispenseMode: rx.dispenseMode || 'herb_pickup' });
+          });
+        }
+        rxItems = rxGroups.reduce(function(acc, g){ return acc.concat(g.items); }, []);
+
+        // 本次移除的旧处方：病历保存成功后再删除
+        var delIds = rxDraft.deletedRxIds || [];
+        if(delIds.length && savedMrId){
+          for(var di=0; di<delIds.length; di++){
+            try { await fetch(API_BASE + '/admin/prescriptions/' + encodeURIComponent(delIds[di]), { method:'DELETE', headers:{'Authorization':'Bearer '+authToken} }); } catch(eDel){}
+          }
+          rxDraft.deletedRxIds = [];
+        }
+
+        var rxSaveFail = 0;
+        if(rxGroups.length){
+          for(var gi=0; gi<rxGroups.length; gi++){
+            var g = rxGroups[gi];
+            var rxPayload = { patientName: r.patientName, patientPhone: r.patientPhone, medicalRecordId: savedMrId || null, bookingId: rxDraft.bookingId || null, formulaType: g.formulaType, items: g.items, usageInstructions: g.usageInstructions, treatments: treatments, doses: g.doses, decoctDoses: g.decoctDoses, dispenseMode: g.dispenseMode };
+            try {
+              // 已有 id 的处方走更新（PUT），新建的走 POST；同一次就诊可保存多张处方
+              var rxUrl = g.id ? (API_BASE + '/admin/prescriptions/' + encodeURIComponent(g.id)) : (API_BASE + '/admin/prescriptions');
+              var rxRes = await fetch(rxUrl, { method: g.id ? 'PUT' : 'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+authToken}, body: JSON.stringify(rxPayload) });
+              if(!rxRes.ok){ rxSaveFail++; }
+            } catch(e2){ rxSaveFail++; }
+          }
+          if(rxSaveFail === 0) showToast(rxGroups.length > 1 ? ('病历与 ' + rxGroups.length + ' 张处方已保存') : '病历与处方已保存');
+          else showToast('病历已保存，但其中 ' + rxSaveFail + ' 张处方提交失败');
         } else {
           showToast('病历已保存');
         }
@@ -2218,7 +2324,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
 
         ok = true;
         activePatientPhone = r.patientPhone;
-        return { ok: true, savedMrId: savedMrId, rxItems: rxItems, treatments: treatments, products: rxDraft.products || [], couponCode: rxDraft.couponCode || '', manualDiscount: Number(rxDraft.manualDiscount) || 0, deliveryFee: Number(rxDraft.deliveryFee) || 0, paymentMethod: rxDraft.paymentMethod || 'cash', doses: Number(rxDraft.doses) || 1, decoctDoses: Number(rxDraft.decoctDoses) || 0, dispenseMode: rxDraft.dispenseMode || 'herb_pickup' };
+        return { ok: true, savedMrId: savedMrId, rxItems: rxItems, rxList: rxGroups.map(function(g){ return { items: g.items, doses: g.doses, decoctDoses: g.decoctDoses, dispenseMode: g.dispenseMode, formulaType: g.formulaType }; }), treatments: treatments, products: rxDraft.products || [], couponCode: rxDraft.couponCode || '', manualDiscount: Number(rxDraft.manualDiscount) || 0, deliveryFee: Number(rxDraft.deliveryFee) || 0, paymentMethod: rxDraft.paymentMethod || 'cash', doses: rxGroups[0] ? rxGroups[0].doses : 1, decoctDoses: rxGroups[0] ? rxGroups[0].decoctDoses : 0, dispenseMode: rxGroups[0] ? rxGroups[0].dispenseMode : 'herb_pickup' };
       } catch(e){
         showToast('连不上服务器，请检查网络后重试');
         return { ok:false };
@@ -2690,26 +2796,35 @@ function fillPrintArea(receipt, size, lang){
       (result.treatments || []).forEach(function(t){
         if(t && t.name) items.push({ name: t.name, nameEn: t.nameEn || TREATMENT_EN[t.name] || '', category: 'treatment', qty: t.qty || 1, price: Number(t.price) || 0 });
       });
-      if(result.rxItems && result.rxItems.length){
-        var isDecoct = (result.dispenseMode === 'decoct_pickup' || result.dispenseMode === 'decoct_delivery');
+      // 同一次就诊可开多张处方：优先按 rxList 逐张计费；旧数据回退单一 rxItems
+      var rxGroups = [];
+      if(result.rxList && result.rxList.length){
+        rxGroups = result.rxList.filter(function(g){ return g && g.items && g.items.length; });
+      } else if(result.rxItems && result.rxItems.length){
+        rxGroups = [{ items: result.rxItems, doses: result.doses, decoctDoses: result.decoctDoses, dispenseMode: result.dispenseMode }];
+      }
+      var multiRx = rxGroups.length > 1;
+      rxGroups.forEach(function(g, gi){
+        var isDecoct = (g.dispenseMode === 'decoct_pickup' || g.dispenseMode === 'decoct_delivery');
         // 只列价格库里已定价的中药：没定价的不显示、不计入金额
-        var pricedRx = (result.rxItems || []).filter(function(it){ return it.herbName && ((hpm[it.herbName] || 0) > 0); });
+        var pricedRx = (g.items || []).filter(function(it){ return it.herbName && ((hpm[it.herbName] || 0) > 0); });
+        var rxNo = multiRx ? (' ' + (gi + 1)) : '';
         if(pricedRx.length){
           var herbSummary = pricedRx.map(function(it){ return it.herbName + ' ' + it.dosageGrams + 'g'; }).join('、');
           var herbSummaryEn = herbLineEn(herbSummary).replace(/、/g, ', ');
           var herbAmount = 0;
-          var herbDoses = Number(result.doses) || 1;
+          var herbDoses = Number(g.doses) || 1;
           pricedRx.forEach(function(it){ var ppg = hpm[it.herbName] || 0; if(ppg > 0) herbAmount += ppg * (Number(it.dosageGrams) || 0) * herbDoses; });
           herbAmount = Math.round(herbAmount * 100) / 100;
           var herbPerDose = Math.round((herbAmount / herbDoses) * 100) / 100;
-          items.push({ name: '中药费（电子处方' + (isDecoct ? '·代煎' : '') + '）：' + herbSummary, nameEn: 'Herbal Medicine (' + (isDecoct ? 'Decocted ' : '') + 'Rx): ' + herbSummaryEn, category: 'rx', qty: herbDoses, price: herbPerDose });
+          items.push({ name: '中药费（电子处方' + (isDecoct ? '·代煎' : '') + rxNo + '）：' + herbSummary, nameEn: 'Herbal Medicine (' + (isDecoct ? 'Decocted ' : '') + 'Rx' + rxNo + '): ' + herbSummaryEn, category: 'rx', qty: herbDoses, price: herbPerDose });
         }
         if(isDecoct){
-          var doses = Number(result.doses) || 1;
-          var dd = Number(result.decoctDoses) || doses;
-          if(dd > 0) items.push({ name: '代煎费', nameEn: 'Decoction Fee', category: 'rx', qty: dd, price: 8 });
+          var doses = Number(g.doses) || 1;
+          var dd = Number(g.decoctDoses) || doses;
+          if(dd > 0) items.push({ name: '代煎费' + rxNo, nameEn: 'Decoction Fee' + rxNo, category: 'rx', qty: dd, price: 8 });
         }
-      }
+      });
       // 商品项目（category=product）：试用装 / 正装
       (result.products || []).forEach(function(p){
         var formCn = p.form === 'trial' ? ' · 试用装' : ' · 正装';

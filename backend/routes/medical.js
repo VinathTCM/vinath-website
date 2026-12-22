@@ -11,18 +11,25 @@ function serializeRecord(r){
   try { data = JSON.parse(r.data || '{}'); } catch(e){ data = {}; }
   // 该病历是否已通过电子处方关联到某笔预约（用于当日交易报表判断"病历治疗项目是否已被预约记录覆盖"）
   let linkedBookingId = null;
-  // 该病历关联的最近一份处方（药材/服法/配方类型）——编辑病历/再次开方时回填，避免处方空白
+  // 该病历关联的全部处方（同一次就诊可开多张处方），按开方先后排列
+  let rxList = [];
+  // 该病历关联的最近一份处方（保持旧字段兼容）
   let lastRx = null;
   try {
-    const rxRow = db.prepare('SELECT * FROM prescriptions WHERE medical_record_id = ? ORDER BY created_at DESC LIMIT 1').get(r.id);
-    if(rxRow){
-      linkedBookingId = rxRow.booking_id || null;
+    const rxRows = db.prepare('SELECT * FROM prescriptions WHERE medical_record_id = ? ORDER BY created_at ASC, id ASC').all(r.id);
+    rxRows.forEach(rxRow => {
       let rxItems = [];
       try { rxItems = JSON.parse(rxRow.items || '[]'); } catch(e){ rxItems = []; }
-      lastRx = { id: rxRow.id, formulaType: rxRow.formula_type || 'granule', items: rxItems, usageInstructions: rxRow.usage_instructions || '', bookingId: rxRow.booking_id || null, doses: rxRow.doses || 1, dispenseMode: rxRow.dispense_mode || 'herb_pickup', herbTotal: rxRow.herb_total || 0, decoctFee: rxRow.decoct_fee || 0 };
+      const rxObj = { id: rxRow.id, formulaType: rxRow.formula_type || 'granule', items: rxItems, usageInstructions: rxRow.usage_instructions || '', bookingId: rxRow.booking_id || null, doses: rxRow.doses || 1, decoctDoses: rxRow.decoct_doses || 0, dispenseMode: rxRow.dispense_mode || 'herb_pickup', herbTotal: rxRow.herb_total || 0, decoctFee: rxRow.decoct_fee || 0, createdAt: rxRow.created_at };
+      rxList.push(rxObj);
+    });
+    if(rxList.length){
+      const latest = rxList[rxList.length - 1];
+      linkedBookingId = latest.bookingId || null;
+      lastRx = { id: latest.id, formulaType: latest.formulaType, items: latest.items, usageInstructions: latest.usageInstructions, bookingId: latest.bookingId, doses: latest.doses, decoctDoses: latest.decoctDoses, dispenseMode: latest.dispenseMode, herbTotal: latest.herbTotal, decoctFee: latest.decoctFee };
     }
   } catch(e){}
-  return { ...r, data, linkedBookingId, lastRx };
+  return { ...r, data, linkedBookingId, lastRx, rxList };
 }
 // 病历属于敏感健康数据，每次查看/创建/修改都记一笔——谁、什么时候、看了哪个患者的记录。
 // 这不是完整的PDPA合规方案，但"数据访问可追溯"是其中的基础一环。
