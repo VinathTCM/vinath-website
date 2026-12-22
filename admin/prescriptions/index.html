@@ -473,6 +473,174 @@ window.scrollTo(0,0);
     }, 350);
   }
 
+  // ---- 番茄标签打印：把抓药单画成 48mm 宽（203dpi → 725px）的整张 PNG 长图 ----
+  // 番茄标签导入图片后按纸宽自适应、位图连续走纸，不受标签纸固定高度影响，也不会带浏览器页尾。
+  function buildSlipCanvas(rx){
+    var items = (rx.items||[]).filter(function(it){ return it && it.herbName && String(it.herbName).trim(); });
+    var S = 4, W = 725, padX = 16, padY = 18;
+    var cv = document.createElement('canvas'); cv.width = W;
+    var ctx = cv.getContext('2d');
+    var availW = W - padX * 2;
+    function F(px, bold){ return (bold ? '700 ' : '') + Math.round(px * S) + 'px "Arial Narrow","Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif'; }
+    function wrap(text, font, maxW){
+      ctx.font = font;
+      var out = [], cur = '';
+      var str = String(text == null ? '' : text);
+      for(var i = 0; i < str.length; i++){
+        var ch = str.charAt(i);
+        if(ch === '\n'){ out.push(cur); cur = ''; continue; }
+        var t = cur + ch;
+        if(cur && ctx.measureText(t).width > maxW){ out.push(cur); cur = ch; }
+        else cur = t;
+      }
+      if(cur !== '' || !out.length) out.push(cur);
+      return out;
+    }
+    var ops = [], y = padY;
+    function addCenter(text, px, bold){
+      var font = F(px, bold), lh = Math.round(px * S * 1.35);
+      wrap(text, font, availW).forEach(function(l){ ops.push({k:'center', text:l, y:y, font:font}); y += lh; });
+    }
+    function addText(text, px, bold){
+      var font = F(px, bold), lh = Math.round(px * S * 1.4);
+      wrap(text, font, availW).forEach(function(l){ ops.push({k:'text', text:l, y:y, font:font}); y += lh; });
+    }
+    function addRow(l, r, px){
+      px = px || 12;
+      var font = F(px, false), fontB = F(px, true), lh = Math.round(px * S * 1.4);
+      var rTxt = String(r == null ? '' : r), lTxt = String(l == null ? '' : l);
+      ctx.font = font;
+      var rw = ctx.measureText(rTxt).width;
+      var lw = (rw && rw <= availW * 0.58) ? (availW - rw - 12) : availW;
+      var ll = wrap(lTxt, font, lw);
+      ll.forEach(function(line, i){
+        ops.push({k:'row', l:line, r:(i === 0 ? rTxt : ''), y:y, font:font, fontB:fontB});
+        y += lh;
+      });
+    }
+    function addDash(){ ops.push({k:'dash', y:y + Math.round(2 * S)}); y += Math.round(6 * S); }
+    function addGap(px){ y += px * S; }
+    // 药材行：左侧序号+药名可折行，右侧剂量固定列加粗
+    var herbFont = F(12, false), doseFont = F(12, true), noteFont = F(11, false);
+    ctx.font = doseFont;
+    var maxDoseW = 0;
+    items.forEach(function(it){
+      var d = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
+      var w = ctx.measureText(d).width; if(w > maxDoseW) maxDoseW = w;
+    });
+    var herbLineH = Math.round(12 * S * 1.4), noteLineH = Math.round(11 * S * 1.3);
+    var herbs = items.map(function(it, i){
+      var nm = String(it.herbName).trim();
+      var dose = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
+      var note = it.notes ? String(it.notes).trim() : '';
+      return { label: (i + 1) + '. ' + nm, dose: dose, note: note };
+    });
+    // 先放固定信息
+    addCenter('VINATH TCM HEALTH CARE', 14, true);
+    addCenter('中药抓药单', 13.5, true);
+    addGap(2);
+    addDash();
+    addRow('患者：', rx.patientName || '—');
+    addRow('日期：', fmtMYT58(rx.createdAt));
+    addRow('剂型：', (FORMULA_TYPE_LABELS[rx.formulaType] || rx.formulaType || '') + ' · ' + (Number(rx.doses) || 1) + ' 剂');
+    var dispLabel = DISPENSE_LABELS[rx.dispenseMode] || rx.dispenseMode || '';
+    if(dispLabel) addRow('取药方式：', dispLabel);
+    if(rx.decoctDoses && Number(rx.decoctDoses) > 0) addRow('代煎剂数：', Number(rx.decoctDoses) + ' 剂');
+    if(rx.practitionerName) addRow('开方医师：', rx.practitionerName);
+    addDash();
+    addText('药材明细（共 ' + items.length + ' 味，以下为每剂剂量）', 12, true);
+    // 药材
+    var herbLeftW = availW - maxDoseW - 12;
+    herbs.forEach(function(h){
+      var ls = wrap(h.label, herbFont, herbLeftW);
+      ls.forEach(function(line, idx){
+        ops.push({k:'herb', l:line, r:(idx === 0 ? h.dose : ''), y:y, font:herbFont, fontB:doseFont});
+        y += herbLineH;
+      });
+      if(h.note){
+        wrap('（' + h.note + '）', noteFont, availW - 56).forEach(function(nl){
+          ops.push({k:'note', text:nl, x:padX + 56, y:y, font:noteFont});
+          y += noteLineH;
+        });
+      }
+    });
+    addDash();
+    if(rx.usageInstructions) addText('服法：' + rx.usageInstructions, 12, false);
+    addGap(1);
+    addCenter('打印时间：' + fmtMYT58(new Date().toISOString()), 10.5, false);
+    y += padY;
+    cv.height = Math.max(100, y);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, cv.height);
+    ctx.textBaseline = 'top';
+    ops.forEach(function(o){
+      if(o.k === 'dash'){
+        ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath(); ctx.moveTo(padX, o.y); ctx.lineTo(W - padX, o.y); ctx.stroke();
+        ctx.setLineDash([]);
+        return;
+      }
+      ctx.fillStyle = '#000';
+      if(o.k === 'center'){
+        ctx.font = o.font; ctx.textAlign = 'center';
+        ctx.fillText(o.text, W / 2, o.y);
+      } else if(o.k === 'text'){
+        ctx.font = o.font; ctx.textAlign = 'left';
+        ctx.fillText(o.text, padX, o.y);
+      } else if(o.k === 'note'){
+        ctx.font = o.font; ctx.textAlign = 'left';
+        ctx.fillText(o.text, o.x, o.y);
+      } else if(o.k === 'row' || o.k === 'herb'){
+        ctx.font = o.font; ctx.textAlign = 'left';
+        ctx.fillText(o.l, padX, o.y);
+        if(o.r){
+          ctx.font = o.fontB; ctx.textAlign = 'right';
+          ctx.fillText(o.r, W - padX, o.y);
+        }
+      }
+    });
+    return cv;
+  }
+  function exportSlipPng(rx){
+    var cv;
+    try { cv = buildSlipCanvas(rx); } catch(e){ showToast('生成抓药单图片失败'); return; }
+    var pname = String(rx.patientName || '').replace(/[\\/:*?"<>|\s]+/g, '_');
+    var fname = '抓药单_' + pname + '_' + String(rx.createdAt || '').slice(0, 10) + '.png';
+    cv.toBlob(function(blob){
+      if(!blob){ showToast('生成图片失败，请重试'); return; }
+      var file = null;
+      try { file = new File([blob], fname, {type: 'image/png'}); } catch(e){}
+      if(file && navigator.canShare && navigator.canShare({files: [file]})){
+        navigator.share({files: [file], title: fname}).then(function(){}, function(){});
+        return;
+      }
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a); a.click();
+      setTimeout(function(){ a.remove(); URL.revokeObjectURL(url); }, 500);
+      showToast('已下载 48mm 抓药单长图，用番茄标签选图片打印即可');
+    }, 'image/png');
+  }
+  // 点击「打印抓药单」先选方式：番茄标签用图片，电脑直接打印用 48mm 自定义纸张
+  function openSlipPrintChooser(rx){
+    var old = document.getElementById('slipChooser'); if(old) old.remove();
+    var ov = document.createElement('div');
+    ov.id = 'slipChooser';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;';
+    ov.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:420px;width:90%;padding:20px 22px;box-shadow:0 8px 30px rgba(0,0,0,.25);">'
+      + '<div style="font-size:16px;font-weight:700;margin-bottom:4px;">打印抓药单</div>'
+      + '<div style="font-size:12.5px;color:var(--ink-soft);margin-bottom:14px;">患者：' + escapeHtml(rx.patientName || '—') + '。请选择打印方式：</div>'
+      + '<button type="button" id="slipPngBtn" class="btn-primary" style="width:100%;padding:12px;margin-bottom:10px;text-align:left;">① 番茄标签打印（推荐）<div style="font-size:11.5px;font-weight:400;opacity:.9;margin-top:2px;">生成 48mm 宽长图，手机弹出分享→选「番茄标签」按图片打印</div></button>'
+      + '<button type="button" id="slipBrowserBtn" class="btn-secondary" style="width:100%;padding:12px;margin-bottom:10px;text-align:left;">② 电脑浏览器打印 / 存 PDF<div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">打开独立打印窗口，纸张 48mm × 内容高度</div></button>'
+      + '<button type="button" id="slipCancelBtn" class="btn-secondary" style="width:100%;padding:9px;">取消</button>'
+      + '</div>';
+    document.body.appendChild(ov);
+    ov.querySelector('#slipPngBtn').addEventListener('click', function(){ ov.remove(); exportSlipPng(rx); });
+    ov.querySelector('#slipBrowserBtn').addEventListener('click', function(){ ov.remove(); printDispenseSlip(rx); });
+    ov.querySelector('#slipCancelBtn').addEventListener('click', function(){ ov.remove(); });
+  }
+
   function wireRxRowEvents(){
     document.querySelectorAll('.rx-status-select').forEach(function(sel){
       sel.addEventListener('change', function(){
@@ -524,7 +692,7 @@ window.scrollTo(0,0);
         var rx = null;
         for(var i=0;i<lastRxList.length;i++){ if(String(lastRxList[i].id) === String(id)){ rx = lastRxList[i]; break; } }
         if(!rx){ showToast('找不到这张处方，请刷新页面后重试'); return; }
-        printDispenseSlip(rx);
+        openSlipPrintChooser(rx);
       });
     });
   }
