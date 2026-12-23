@@ -6,7 +6,7 @@ const { visiblePatientPhonesFor } = require('./visibility');
 
 const router = express.Router();
 
-const FORMULA_TYPE_LABELS = { granule:'颗粒剂', decoction:'饮片', pill:'丸剂', powder:'散剂' };
+const FORMULA_TYPE_LABELS = { granule:'颗粒剂', decoction:'饮片', teabag:'茶包', capsule:'胶囊', pill:'丸剂', powder:'散剂', paste:'膏方', custom:'配方' };
 
 function serializePrescription(p){
   return { ...p, items: JSON.parse(p.items || '[]') };

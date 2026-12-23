@@ -1003,7 +1003,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
   }
 
   var STATUS_LABELS_RX = {awaiting_pharmacy:'待药房接单', brewing:'煎药中', shipping:'配送中', delivered:'已送达'};
-  var FORMULA_TYPE_LABELS = {granule:'颗粒剂', decoction:'饮片', custom:'配方'};
+  var FORMULA_TYPE_LABELS = {granule:'颗粒剂', decoction:'饮片', teabag:'茶包', capsule:'胶囊', pill:'丸剂', powder:'散剂', paste:'膏方', custom:'配方'};
   var RX_STATUS_LABELS = {awaiting_pharmacy:'待药房接单', brewing:'煎药中', shipping:'配送中', delivered:'已送达'};
   var editingRx = null;
   var editingFormula = null;
@@ -2160,7 +2160,7 @@ var HERB_EN = {'党参':'Codonopsis Root','生黄芪':'Astragalus Root','黄芪'
           + '<div style="font-size:13.5px;font-weight:700;">处方 ' + (ri+1) + '（共 ' + list.length + ' 张）</div>'
           + (multi ? '<button type="button" class="btn-small" data-rx-del="'+ri+'" style="color:#c0392b;border-color:#e6b0aa;">删除此处方</button>' : '')
           + '</div>'
-          + '<div class="field"><label>配方类型</label><select data-rx-type="'+ri+'"><option value="granule"'+(rx.formulaType==='granule'?' selected':'')+'>颗粒剂</option><option value="decoction"'+(rx.formulaType==='decoction'?' selected':'')+'>饮片</option><option value="custom"'+(rx.formulaType==='custom'?' selected':'')+'>配方</option></select></div>'
+          + '<div class="field"><label>配方类型</label><select data-rx-type="'+ri+'">' + ['granule','decoction','teabag','capsule','pill','powder','paste','custom'].map(function(v){ return '<option value="'+v+'"'+(rx.formulaType===v?' selected':'')+'>'+FORMULA_TYPE_LABELS[v]+'</option>'; }).join('') + '</select></div>'
           + '<div class="two-col">'
           + '<div class="field"><label>中药剂数（总剂数）</label><input type="number" data-rx-doses="'+ri+'" min="1" value="'+(Number(rx.doses)||1)+'"></div>'
           + '<div class="field"><label>取药/加工方式</label><select data-rx-disp="'+ri+'">'+dispOpts+'</select></div>'
@@ -3072,7 +3072,7 @@ function fillPrintArea(receipt, size, lang){
       + '</div>'
 
       + '<div class="card"><div class="section-title">配方类型</div>'
-      + '<select id="rxType2Select"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="custom">配方</option></select>'
+      + '<select id="rxType2Select"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="teabag">茶包</option><option value="capsule">胶囊</option><option value="pill">丸剂</option><option value="powder">散剂</option><option value="paste">膏方</option><option value="custom">配方</option></select>'
       + '</div>'
 
       + '<div class="card"><div class="section-title">剂数与取药方式</div>'
@@ -3244,7 +3244,7 @@ function fillPrintArea(receipt, size, lang){
       html += '<div class="top-actions"><h1>'+(f.id?'编辑协定方':'新增协定方')+'</h1><button class="btn-secondary" id="fCancelBtn">← 取消</button></div>'
         + '<div class="card"><div class="section-title">协定方信息</div>'
         + '<div class="field"><label>名称</label><input type="text" id="fNameInput" value="'+escapeHtml(f.name||'')+'" placeholder="例如：四物汤加减"></div>'
-        + '<div class="field"><label>配方类型</label><select id="fTypeInput"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="custom">配方</option></select></div>'
+        + '<div class="field"><label>配方类型</label><select id="fTypeInput"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="teabag">茶包</option><option value="capsule">胶囊</option><option value="pill">丸剂</option><option value="powder">散剂</option><option value="paste">膏方</option><option value="custom">配方</option></select></div>'
         + '<div class="field"><label>基础药材</label><div id="fHerbList"></div>'
         + '<button type="button" class="btn-secondary" id="fAddHerbBtn" style="margin-top:6px;">+ 添加一味药</button>'
         + '<div style="font-size:12px;color:var(--ink-soft);margin-top:10px;">存下基础方后，以后开处方时点"从协定方载入"即可一键填入，再加减调整。</div></div>'

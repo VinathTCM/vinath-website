@@ -173,7 +173,7 @@ window.scrollTo(0,0);
   var authToken = null;
   try { authToken = sessionStorage.getItem('vinath_auth_token'); } catch(e){}
 
-  var FORMULA_TYPE_LABELS = {granule:'颗粒剂', decoction:'饮片', custom:'配方'};
+  var FORMULA_TYPE_LABELS = {granule:'颗粒剂', decoction:'饮片', teabag:'茶包', capsule:'胶囊', pill:'丸剂', powder:'散剂', paste:'膏方', custom:'配方'};
   var STATUS_LABELS = {awaiting_pharmacy:'待药房接单', brewing:'煎药中', shipping:'配送中', delivered:'已送达'};
   var STATUS_ORDER = ['awaiting_pharmacy','brewing','shipping','delivered'];
   var isSenior = cur && cur.type==='senior';
@@ -794,7 +794,7 @@ window.scrollTo(0,0);
       + '</div>'
 
       + '<div class="card"><div class="section-title">配方类型</div>'
-      + '<select id="rxFormulaTypeInput"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="custom">配方</option></select>'
+      + '<select id="rxFormulaTypeInput"><option value="granule">颗粒剂</option><option value="decoction">饮片</option><option value="teabag">茶包</option><option value="capsule">胶囊</option><option value="pill">丸剂</option><option value="powder">散剂</option><option value="paste">膏方</option><option value="custom">配方</option></select>'
       + '</div>'
 
       + '<div class="card"><div class="section-title">剂数与取药方式</div>'
