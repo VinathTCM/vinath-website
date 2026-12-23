@@ -462,7 +462,7 @@ window.scrollTo(0,0);
     var herbsHtml = herbs.map(function(h){
       var out = '<div style="display:flex;justify-content:space-between;gap:4px;align-items:flex-start;">'
         + '<span style="word-break:break-all;flex:1;">'+h.no+'. '+escapeHtml(h.name)
-        + (h.methods.length ? ' <span style="font-size:10px;font-weight:700;white-space:nowrap;margin-left:3px;">↳【'+escapeHtml(h.methods.join('/'))+'·另包】</span>' : '')
+        + (h.methods.length ? ' <span style="font-size:10px;font-weight:700;white-space:nowrap;margin-left:3px;">→【'+escapeHtml(h.methods.join('/'))+'·另包】</span>' : '')
         + '</span>'
         + '<span style="white-space:nowrap;flex-shrink:0;">'+escapeHtml(h.dose)+'</span></div>';
       if(h.noteExtra){
@@ -601,7 +601,7 @@ window.scrollTo(0,0);
     var herbLeftW = availW - maxDoseW - 12;
     herbs.forEach(function(h){
       var nameStr = h.no + '. ' + h.name;
-      var inlineTag = h.methods.length ? ('↳【' + h.methods.join('/') + '·另包】') : '';
+      var inlineTag = h.methods.length ? ('→【' + h.methods.join('/') + '·另包】') : '';
       var placedInline = false;
       if(inlineTag){
         ctx.font = herbFont; var nameW = ctx.measureText(nameStr).width;
