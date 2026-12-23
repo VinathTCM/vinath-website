@@ -405,22 +405,77 @@ window.scrollTo(0,0);
     function p(n){ return (n<10?'0':'')+n; }
     return d.getUTCFullYear()+'-'+p(d.getUTCMonth()+1)+'-'+p(d.getUTCDate())+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes());
   }
+  // ---- 特殊煎法（先煎/后下/包煎/另煎/烊化/冲服）：按药材名自动识别，供抓药单提示分装 ----
+  var HERB_SPECIAL_MAP = (function(){
+    var m = {};
+    function add(method, names){ names.split(',').forEach(function(n){ n = n.trim(); if(n && !m[n]) m[n] = method; }); }
+    add('先煎', '生石膏,石膏,煅石膏,牡蛎,煅牡蛎,龙骨,龙齿,代赭石,赭石,磁石,煅磁石,石决明,珍珠母,龟甲,龟板,鳖甲,鹿角,鹿角片,水牛角,附子,制附子,熟附子,黑顺片,白附片,川乌,制川乌,草乌,制草乌,瓦楞子,海蛤壳,海浮石,礞石,青礞石,生铁落,紫石英,赤石脂,禹余粮,自然铜,海螵蛸,石燕,石蟹,蛤壳');
+    add('后下', '薄荷,薄荷叶,砂仁,豆蔻,白豆蔻,蔻仁,白蔻仁,草豆蔻,红豆蔻,沉香,木香,青蒿,大黄,生大黄,酒大黄,制川军,番泻叶,钩藤,肉桂,紫苏叶,藿香,降香,檀香,徐长卿');
+    add('包煎', '旋覆花,旋复花,辛夷,辛夷花,车前子,炒车前子,葶苈子,蒲黄,生蒲黄,蒲黄炭,滑石,滑石粉,飞滑石,海金沙,灶心土,青黛,马勃,夜明砂,蚕沙,五灵脂,炒五灵脂,枇杷叶');
+    add('另煎', '人参,红参,西洋参,鹿茸,羚羊角,羚羊角片');
+    add('烊化', '阿胶,鹿角胶,龟甲胶,龟板胶,鳖甲胶,饴糖');
+    add('冲服', '三七,三七粉,田七,琥珀,朱砂,牛黄,人工牛黄,麝香,冰片,芒硝,玄明粉,血竭,珍珠粉,羚羊角粉,雷丸,鹤草芽,人参粉,西洋参粉,紫河车');
+    return m;
+  })();
+  var SPECIAL_METHOD_ORDER = ['先煎','后下','包煎','另煎','烊化','冲服'];
+  function normalizeHerbRuleName(nm){
+    var s = String(nm || '').trim();
+    var guard = 0;
+    while(s && guard++ < 4){
+      if(HERB_SPECIAL_MAP[s]) return s;
+      var n1 = s.replace(/^(生|炙|炒|煅|制|酒|醋|蜜|姜|法|清|焦|盐|麸炒)/, '');
+      if(n1 !== s){ s = n1; continue; }
+      var n2 = s.replace(/(粉|片|炭|珠|颗粒)$/, '');
+      if(n2 !== s){ s = n2; continue; }
+      break;
+    }
+    return s;
+  }
+  function detectSpecialMethods(herbName, note){
+    var found = [];
+    var auto = HERB_SPECIAL_MAP[normalizeHerbRuleName(herbName)] || '';
+    if(auto) found.push(auto);
+    var noteStr = String(note || '');
+    SPECIAL_METHOD_ORDER.forEach(function(k){ if(noteStr.indexOf(k) >= 0 && found.indexOf(k) < 0) found.push(k); });
+    return SPECIAL_METHOD_ORDER.filter(function(k){ return found.indexOf(k) >= 0; });
+  }
+  // 抓药单用的药材行数据：序号、剂量文本、特殊煎法、医师备注（备注若只是煎法词则不重复显示）
+  function slipHerbRows(rx){
+    return (rx.items||[]).filter(function(it){ return it && it.herbName && String(it.herbName).trim(); }).map(function(it, i){
+      var nm = String(it.herbName).trim();
+      var dose = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
+      var note = it.notes ? String(it.notes).trim() : '';
+      var methods = detectSpecialMethods(nm, note);
+      var noteExtra = '';
+      if(note && !(methods.length === 1 && note === methods[0])) noteExtra = note;
+      return { no: i + 1, name: nm, dose: dose, methods: methods, noteExtra: noteExtra };
+    });
+  }
   function printDispenseSlip(rx){
     if(!rx) return;
-    var items = (rx.items||[]).filter(function(it){ return it && it.herbName && String(it.herbName).trim(); });
-    if(!items.length){ showToast('这张处方没有药材，无法打印抓药单'); return; }
+    var herbs = slipHerbRows(rx);
+    if(!herbs.length){ showToast('这张处方没有药材，无法打印抓药单'); return; }
     var dash = '<div style="border-top:1px dashed #000;margin:1mm 0;"></div>';
     function row(l, r){
       return '<div style="display:flex;justify-content:space-between;gap:4px;"><span style="white-space:nowrap;">'+escapeHtml(l)+'</span><span style="text-align:right;word-break:break-all;">'+escapeHtml(r)+'</span></div>';
     }
-    var herbsHtml = items.map(function(it, i){
-      var nm = String(it.herbName).trim();
-      var dose = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
-      var note = it.notes ? '<div style="font-size:11px;padding-left:4mm;line-height:1.25;">（'+escapeHtml(String(it.notes).trim())+'）</div>' : '';
-      return '<div style="display:flex;justify-content:space-between;gap:4px;align-items:flex-start;">'
-        + '<span style="word-break:break-all;">'+(i+1)+'. '+escapeHtml(nm)+'</span>'
-        + '<span style="white-space:nowrap;font-weight:700;">'+escapeHtml(String(dose))+'</span></div>' + note;
+    var herbsHtml = herbs.map(function(h){
+      var out = '<div style="display:flex;justify-content:space-between;gap:4px;align-items:flex-start;">'
+        + '<span style="word-break:break-all;">'+h.no+'. '+escapeHtml(h.name)+'</span>'
+        + '<span style="white-space:nowrap;font-weight:700;">'+escapeHtml(h.dose)+'</span></div>';
+      if(h.methods.length){
+        out += '<div style="font-size:11px;font-weight:700;padding-left:4mm;line-height:1.3;">【'+escapeHtml(h.methods.join(' / '))+' · 另包分装】</div>';
+      }
+      if(h.noteExtra){
+        out += '<div style="font-size:11px;padding-left:4mm;line-height:1.25;">（'+escapeHtml(h.noteExtra)+'）</div>';
+      }
+      return out;
     }).join('');
+    var sepHerbs = herbs.filter(function(h){ return h.methods.length; });
+    var sepHtml = (sepHerbs.length
+      ? '<div style="font-weight:700;margin-bottom:1mm;">另包分装清单（共 '+sepHerbs.length+' 味）</div>'
+        + sepHerbs.map(function(h){ return '<div style="word-break:break-all;">□ '+escapeHtml(h.name)+'（'+escapeHtml(h.methods.join('、'))+'）</div>'; }).join('')
+      : '<div>另包分装：无</div>') + dash;
     var doses = Number(rx.doses) || 1;
     var typeLabel = FORMULA_TYPE_LABELS[rx.formulaType] || rx.formulaType || '';
     var dispLabel = DISPENSE_LABELS[rx.dispenseMode] || rx.dispenseMode || '';
@@ -436,9 +491,10 @@ window.scrollTo(0,0);
       + decoctLine
       + (rx.practitionerName ? row('开方医师：', rx.practitionerName) : '')
       + dash
-      + '<div style="font-weight:700;margin-bottom:1mm;">药材明细（共 ' + items.length + ' 味，以下为每剂剂量）</div>'
+      + '<div style="font-weight:700;margin-bottom:1mm;">药材明细（共 ' + herbs.length + ' 味，以下为每剂剂量）</div>'
       + herbsHtml
       + dash
+      + sepHtml
       + (rx.usageInstructions ? '<div style="word-break:break-all;">服法：'+escapeHtml(rx.usageInstructions)+'</div>' : '')
       + '<div style="text-align:center;font-size:10.5px;margin-top:1.5mm;">打印时间：'+escapeHtml(fmtMYT58(new Date().toISOString()))+'</div>'
       + '</div>';
@@ -476,7 +532,7 @@ window.scrollTo(0,0);
   // ---- 番茄标签打印：把抓药单画成 48mm 宽（203dpi → 725px）的整张 PNG 长图 ----
   // 番茄标签导入图片后按纸宽自适应、位图连续走纸，不受标签纸固定高度影响，也不会带浏览器页尾。
   function buildSlipCanvas(rx){
-    var items = (rx.items||[]).filter(function(it){ return it && it.herbName && String(it.herbName).trim(); });
+    var herbs = slipHerbRows(rx);
     var S = 4, W = 725, padX = 16, padY = 18;
     var cv = document.createElement('canvas'); cv.width = W;
     var ctx = cv.getContext('2d');
@@ -521,20 +577,13 @@ window.scrollTo(0,0);
     function addDash(){ ops.push({k:'dash', y:y + Math.round(2 * S)}); y += Math.round(6 * S); }
     function addGap(px){ y += px * S; }
     // 药材行：左侧序号+药名可折行，右侧剂量固定列加粗
-    var herbFont = F(12, false), doseFont = F(12, true), noteFont = F(11, false);
+    var herbFont = F(12, false), doseFont = F(12, true), noteFont = F(11, false), tagFont = F(11, true);
     ctx.font = doseFont;
     var maxDoseW = 0;
-    items.forEach(function(it){
-      var d = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
-      var w = ctx.measureText(d).width; if(w > maxDoseW) maxDoseW = w;
+    herbs.forEach(function(h){
+      var w = ctx.measureText(h.dose).width; if(w > maxDoseW) maxDoseW = w;
     });
-    var herbLineH = Math.round(12 * S * 1.4), noteLineH = Math.round(11 * S * 1.3);
-    var herbs = items.map(function(it, i){
-      var nm = String(it.herbName).trim();
-      var dose = (it.dosageGrams === '' || it.dosageGrams == null) ? '未填' : (it.dosageGrams + '克');
-      var note = it.notes ? String(it.notes).trim() : '';
-      return { label: (i + 1) + '. ' + nm, dose: dose, note: note };
-    });
+    var herbLineH = Math.round(12 * S * 1.4), noteLineH = Math.round(11 * S * 1.35);
     // 先放固定信息
     addCenter('VINATH TCM HEALTH CARE', 14, true);
     addCenter('中药抓药单', 13.5, true);
@@ -548,22 +597,39 @@ window.scrollTo(0,0);
     if(rx.decoctDoses && Number(rx.decoctDoses) > 0) addRow('代煎剂数：', Number(rx.decoctDoses) + ' 剂');
     if(rx.practitionerName) addRow('开方医师：', rx.practitionerName);
     addDash();
-    addText('药材明细（共 ' + items.length + ' 味，以下为每剂剂量）', 12, true);
+    addText('药材明细（共 ' + herbs.length + ' 味，以下为每剂剂量）', 12, true);
     // 药材
     var herbLeftW = availW - maxDoseW - 12;
     herbs.forEach(function(h){
-      var ls = wrap(h.label, herbFont, herbLeftW);
+      var ls = wrap(h.no + '. ' + h.name, herbFont, herbLeftW);
       ls.forEach(function(line, idx){
         ops.push({k:'herb', l:line, r:(idx === 0 ? h.dose : ''), y:y, font:herbFont, fontB:doseFont});
         y += herbLineH;
       });
-      if(h.note){
-        wrap('（' + h.note + '）', noteFont, availW - 56).forEach(function(nl){
+      if(h.methods.length){
+        wrap('【' + h.methods.join(' / ') + ' · 另包分装】', tagFont, availW - 56).forEach(function(tl){
+          ops.push({k:'note', text:tl, x:padX + 56, y:y, font:tagFont});
+          y += noteLineH;
+        });
+      }
+      if(h.noteExtra){
+        wrap('（' + h.noteExtra + '）', noteFont, availW - 56).forEach(function(nl){
           ops.push({k:'note', text:nl, x:padX + 56, y:y, font:noteFont});
           y += noteLineH;
         });
       }
     });
+    addDash();
+    // 另包分装清单
+    var sepHerbs = herbs.filter(function(h){ return h.methods.length; });
+    if(sepHerbs.length){
+      addText('另包分装清单（共 ' + sepHerbs.length + ' 味）', 12, true);
+      sepHerbs.forEach(function(h){
+        addText('□ ' + h.name + '（' + h.methods.join('、') + '）', 12, false);
+      });
+    } else {
+      addText('另包分装：无', 12, false);
+    }
     addDash();
     if(rx.usageInstructions) addText('服法：' + rx.usageInstructions, 12, false);
     addGap(1);
